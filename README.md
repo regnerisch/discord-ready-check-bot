@@ -68,7 +68,7 @@ The `bot-data` Docker volume stores sessions and responses. Recreating the conta
 
 ## Publish an image
 
-Push a version tag from a commit containing the workflow. GitHub Actions runs the tests and publishes a multi-platform image for `linux/amd64` and `linux/arm64` to `ghcr.io/regnerisch/discord-ready-check-bot` with both the version tag and `latest`.
+Run `npm ci` and `npm test` locally before pushing a version tag from a commit containing the workflow. GitHub Actions publishes a multi-platform image for `linux/amd64` and `linux/arm64` to `ghcr.io/regnerisch/discord-ready-check-bot` with both the version tag and `latest`.
 
 ```sh
 git tag v0.2.1
