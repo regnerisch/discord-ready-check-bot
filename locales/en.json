@@ -1,0 +1,100 @@
+{
+  "bot": {
+    "commandDescription": "Start the guided setup for a game session",
+    "wrongChannel": "The configured session channel must be a text channel on this server.",
+    "posted": "Session posted. {url}",
+    "channelAccess": "I can’t post in <#{channelId}>. Ask a server admin to grant Ready Check View Channel, Send Messages, and Embed Links in the session channel.",
+    "missingChannel": "I can’t find the session channel. Ask your administrator to verify DISCORD_CHANNEL_ID.",
+    "attendance": {
+      "missing": "This session could not be found.",
+      "closed": "This session has started. Attendance is closed.",
+      "full": "All spots are taken. You can still choose Maybe."
+    },
+    "refreshFailed": "Your response was saved, but I couldn’t refresh the session message. Click again to retry."
+  },
+  "wizard": {
+    "setupBusy": "Your current setup is working on a request. Try again in a moment.",
+    "continueInDm": "Continue in [your Ready Check DM]({url}).",
+    "expired": "This setup is no longer active. Run `/create` on the server to begin again.",
+    "wait": "Please wait for the current step to finish.",
+    "latest": "Use the latest message to continue this setup.",
+    "cancelled": "Session setup cancelled.",
+    "gameModal": "Find a game",
+    "gameName": "Game name",
+    "gameExample": "e.g. Deep Rock Galactic",
+    "enterGameName": "Enter game name",
+    "gameNameReply": "Reply with the name you want on the session card.",
+    "gameNameRequired": "Enter a game name.",
+    "selectCurrent": "Choose a game from the current search results.",
+    "queryTooLong": "Enter a game name of up to 100 characters.",
+    "noResults": "No games found. Try another title.",
+    "searchFailed": "Game search is temporarily unavailable. Try again.",
+    "limitRule": "Enter 0 for unlimited players or a whole number of at least 2.",
+    "limitLabel": "Player limit",
+    "limitExample": "0 for unlimited, or 2 or more",
+    "setStart": "Set the start time",
+    "publishUnconfirmed": "I couldn’t confirm that the session was posted. Check the session channel before trying again.",
+    "current": "**Current:** {answer}",
+    "invalidStart": "Enter a valid start time.",
+    "selectGame": "Select a game",
+    "releaseYear": "Released in {year}",
+    "searchGames": "Search games",
+    "setLimit": "Set player limit",
+    "setTime": "Set time",
+    "publish": "Publish session",
+    "editTime": "Edit time",
+    "back": "Back",
+    "cancel": "Cancel",
+    "resultsTitle": "Choose a game from the search results.",
+    "resultsHelp": {
+      "dm": "Select the game you meant, or type a different search.",
+      "form": "Select the game you meant, or use **Search games** again."
+    },
+    "searchTitle": "Search for a game.",
+    "searchHelp": {
+      "dm": "Type its name here. A unique exact match is selected automatically.",
+      "form": "Use **Search games** to enter a title."
+    },
+    "limitTitle": "Enter the player limit.",
+    "limitHelp": {
+      "dm": "Selected game: **{game}**\nReply with `0` for unlimited players or a whole number of at least `2`.",
+      "form": "Selected game: **{game}**\nEnter `0` for unlimited players or a whole number of at least `2`."
+    },
+    "timeTitle": "Enter the start date and time.",
+    "reviewTitle": "Review your session.",
+    "reviewHelp": "Use **Publish session** when you’re ready to post it."
+  },
+  "date": {
+    "placeholder": "tomorrow 20:00 or YYYY-MM-DD HH:mm",
+    "startLabel": "Start ({zone})",
+    "help": "Try `tomorrow 20:00`, `Friday at 8pm`, or `YYYY-MM-DD HH:mm`.\nTime zone: **{zone}**",
+    "invalid": "Enter an existing date and time in {zone}, such as `tomorrow 20:00` or `YYYY-MM-DD HH:mm`.",
+    "ambiguous": "That time is ambiguous in {zone}. Choose a time outside the clock change.",
+    "past": "Start must be in the future."
+  },
+  "card": {
+    "unlimited": "Unlimited spots",
+    "full": "**Full**",
+    "open": "{count, plural, one {# spot open} other {# spots open}}",
+    "confirmed": "{count} confirmed",
+    "starts": "Starts",
+    "artwork": "{title} artwork",
+    "hostedBy": "Hosted by <@{id}>",
+    "more": "+{count} more",
+    "groups": {
+      "going": {
+        "label": "Going",
+        "button": "Going"
+      },
+      "late": {
+        "label": "Running late",
+        "button": "Running late"
+      },
+      "maybe": {
+        "label": "Maybe",
+        "button": "Maybe"
+      }
+    },
+    "leave": "Leave"
+  }
+}

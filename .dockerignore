@@ -1,0 +1,6 @@
+.env
+.git
+.idea
+data
+dist
+node_modules

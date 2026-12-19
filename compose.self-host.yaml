@@ -1,0 +1,13 @@
+services:
+  bot:
+    image: ghcr.io/regnerisch/discord-ready-check-bot:${READY_CHECK_VERSION:-latest}
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PATH: /app/data/ready-check.sqlite
+    volumes:
+      - bot-data:/app/data
+
+volumes:
+  bot-data:

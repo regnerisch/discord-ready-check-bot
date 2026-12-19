@@ -1,0 +1,100 @@
+{
+  "bot": {
+    "commandDescription": "Starte die geführte Erstellung eines Spieltermins",
+    "wrongChannel": "Der konfigurierte Terminkanal muss ein Textkanal auf diesem Server sein.",
+    "posted": "Spieltermin veröffentlicht. {url}",
+    "channelAccess": "Ich kann in <#{channelId}> nichts veröffentlichen. Bitte gib Ready Check im Terminkanal die Berechtigungen „Kanal ansehen“, „Nachrichten senden“ und „Links einbetten“.",
+    "missingChannel": "Ich finde den Terminkanal nicht. Bitte lass DISCORD_CHANNEL_ID von jemandem aus der Serververwaltung prüfen.",
+    "attendance": {
+      "missing": "Dieser Spieltermin wurde nicht gefunden.",
+      "closed": "Der Spieltermin hat begonnen. Die Anmeldung ist geschlossen.",
+      "full": "Alle Plätze sind belegt. Du kannst weiterhin „Vielleicht“ auswählen."
+    },
+    "refreshFailed": "Deine Antwort ist gespeichert, aber ich konnte den Terminbeitrag nicht aktualisieren. Versuche es mit einem erneuten Klick."
+  },
+  "wizard": {
+    "setupBusy": "Deine aktuelle Eingabe wird noch verarbeitet. Versuche es gleich noch einmal.",
+    "continueInDm": "Mach in [deiner Direktnachricht von Ready Check]({url}) weiter.",
+    "expired": "Diese Erstellung ist abgelaufen. Starte auf dem Server erneut mit `/create`.",
+    "wait": "Warte bitte, bis der aktuelle Schritt abgeschlossen ist.",
+    "latest": "Mach mit der neuesten Nachricht weiter.",
+    "cancelled": "Die Terminerstellung wurde abgebrochen.",
+    "gameModal": "Spiel suchen",
+    "gameName": "Spielname",
+    "gameExample": "z. B. Deep Rock Galactic",
+    "enterGameName": "Spielname eingeben",
+    "gameNameReply": "Antworte mit dem Namen, der auf der Terminkarte stehen soll.",
+    "gameNameRequired": "Gib einen Spielnamen ein.",
+    "selectCurrent": "Wähle ein Spiel aus den aktuellen Suchergebnissen.",
+    "queryTooLong": "Gib einen Spielnamen mit höchstens 100 Zeichen ein.",
+    "noResults": "Keine Spiele gefunden. Versuche einen anderen Titel.",
+    "searchFailed": "Die Spielsuche ist vorübergehend nicht verfügbar. Versuche es gleich noch einmal.",
+    "limitRule": "Gib 0 für unbegrenzt oder eine ganze Zahl ab 2 ein.",
+    "limitLabel": "Spielerlimit",
+    "limitExample": "0 für unbegrenzt oder 2 und mehr",
+    "setStart": "Startzeit festlegen",
+    "publishUnconfirmed": "Ich konnte nicht bestätigen, dass der Spieltermin veröffentlicht wurde. Prüfe den Terminkanal, bevor du es erneut versuchst.",
+    "current": "**Aktuell:** {answer}",
+    "invalidStart": "Gib eine gültige Startzeit ein.",
+    "selectGame": "Spiel auswählen",
+    "releaseYear": "Erschienen {year}",
+    "searchGames": "Spiele suchen",
+    "setLimit": "Spielerlimit festlegen",
+    "setTime": "Startzeit festlegen",
+    "publish": "Termin veröffentlichen",
+    "editTime": "Startzeit ändern",
+    "back": "Zurück",
+    "cancel": "Abbrechen",
+    "resultsTitle": "Wähle ein Spiel aus den Suchergebnissen.",
+    "resultsHelp": {
+      "dm": "Wähle das gewünschte Spiel oder gib einen anderen Suchbegriff ein.",
+      "form": "Wähle das gewünschte Spiel oder starte über **Spiele suchen** eine neue Suche."
+    },
+    "searchTitle": "Suche nach einem Spiel.",
+    "searchHelp": {
+      "dm": "Gib den Namen des Spiels ein. Einen eindeutigen exakten Treffer übernehme ich automatisch.",
+      "form": "Gib über **Spiele suchen** einen Titel ein."
+    },
+    "limitTitle": "Gib das Spielerlimit ein.",
+    "limitHelp": {
+      "dm": "Ausgewähltes Spiel: **{game}**\nAntworte mit `0` für unbegrenzt oder mit einer ganzen Zahl ab `2`.",
+      "form": "Ausgewähltes Spiel: **{game}**\nGib `0` für unbegrenzt oder eine ganze Zahl ab `2` ein."
+    },
+    "timeTitle": "Gib Datum und Uhrzeit für den Start ein.",
+    "reviewTitle": "Prüfe deinen Spieltermin.",
+    "reviewHelp": "Mit **Termin veröffentlichen** wird der Beitrag im Terminkanal gepostet."
+  },
+  "date": {
+    "placeholder": "morgen um 20 Uhr oder YYYY-MM-DD HH:mm",
+    "startLabel": "Startzeit ({zone})",
+    "help": "Versuche `morgen um 20 Uhr`, `Freitag um 20 Uhr` oder `YYYY-MM-DD HH:mm`.\nZeitzone: **{zone}**",
+    "invalid": "Gib ein gültiges Datum mit Uhrzeit in {zone} ein, etwa `morgen um 20 Uhr` oder `YYYY-MM-DD HH:mm`.",
+    "ambiguous": "Diese Uhrzeit ist in {zone} wegen der Zeitumstellung mehrdeutig. Wähle eine andere Uhrzeit.",
+    "past": "Die Startzeit muss in der Zukunft liegen."
+  },
+  "card": {
+    "unlimited": "Unbegrenzt viele Plätze",
+    "full": "**Voll**",
+    "open": "{count, plural, one {# freier Platz} other {# freie Plätze}}",
+    "confirmed": "{count} zugesagt",
+    "starts": "Beginn",
+    "artwork": "Spielgrafik zu {title}",
+    "hostedBy": "Organisiert von <@{id}>",
+    "more": "+{count} weitere",
+    "groups": {
+      "going": {
+        "label": "Zugesagt",
+        "button": "Zusagen"
+      },
+      "late": {
+        "label": "Kommen später",
+        "button": "Komme später"
+      },
+      "maybe": {
+        "label": "Vielleicht",
+        "button": "Vielleicht"
+      }
+    },
+    "leave": "Abmelden"
+  }
+}

@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { ComponentType, MessageFlags } from 'discord.js';
+import { formatMessage, getLocale, resolveLocale } from '../dist/i18n.js';
+import { sessionMessage } from '../dist/session-message.js';
+import { parseSessionStart } from '../dist/session-time.js';
+import { Sessions } from '../dist/sessions.js';
+
+const now = Date.UTC(2027, 0, 1);
+const sessionDraft = {
+  gameId: '25',
+  gameName: 'Portal 2',
+  heroUrl: null,
+  organizerId: '100000000000000001',
+  startsAt: Date.UTC(2027, 0, 2),
+  playerLimit: 2,
+};
+
+test('locale configuration defaults to English and accepts registered regional aliases', () => {
+  assert.equal(resolveLocale(), 'en');
+  assert.equal(resolveLocale('en-US'), 'en');
+  assert.equal(resolveLocale(' DE-de '), 'de');
+  assert.throws(() => resolveLocale('fr'), /LOCALE must be one of: en, de/);
+});
+
+test('translation JSON keeps placeholders and plural rules in the locale files', () => {
+  const copy = getLocale('de').messages;
+  assert.equal(formatMessage('de', copy.card.open, { count: 1 }), '1 freier Platz');
+  assert.equal(formatMessage('de', copy.card.open, { count: 3 }), '3 freie Plätze');
+  assert.equal(formatMessage('de', copy.card.hostedBy, { id: '123' }), 'Organisiert von <@123>');
+});
+
+test('parses absolute and English start times in the configured time zone', () => {
+  assert.equal(parseSessionStart('2027-01-02 19:30', 'UTC', now), Date.UTC(2027, 0, 2, 19, 30));
+  assert.equal(parseSessionStart('tomorrow 20:00', 'UTC', now), Date.UTC(2027, 0, 2, 20));
+  assert.equal(parseSessionStart('Friday at 8pm', 'UTC', Date.UTC(2027, 0, 1, 23)), Date.UTC(2027, 0, 8, 20));
+  assert.equal(parseSessionStart('tomorrow 20:00', 'Europe/Berlin', Date.UTC(2027, 0, 1, 23, 30)), Date.UTC(2027, 0, 3, 19));
+});
+
+test('German date input is opt-in and still accepts English phrases', () => {
+  assert.throws(() => parseSessionStart('morgen um 20 Uhr', 'UTC', now), /existing date and time/);
+  assert.equal(parseSessionStart('morgen um 20 Uhr', 'UTC', now, 'de'), Date.UTC(2027, 0, 2, 20));
+  assert.equal(parseSessionStart('tomorrow 20:00', 'UTC', now, 'de'), Date.UTC(2027, 0, 2, 20));
+  assert.equal(parseSessionStart('morgen um 20 Uhr', 'Europe/Berlin', Date.UTC(2027, 0, 1, 23, 30), 'de'), Date.UTC(2027, 0, 3, 19));
+  assert.throws(() => parseSessionStart('morgen', 'UTC', now, 'de'), /Gib ein gültiges Datum mit Uhrzeit/);
+});
+
+test('rejects invalid, incomplete, past, and ambiguous start times', () => {
+  for (const input of ['2027-02-30 19:00', '20:00', 'tomorrow', 'tomorrow 20:00 to 22:00', 'tomorrow 20:00 CET']) {
+    assert.throws(() => parseSessionStart(input, 'UTC', now), /existing date and time/);
+  }
+  assert.throws(() => parseSessionStart('2027-01-01 00:00', 'UTC', now), /in the future/);
+  assert.throws(() => parseSessionStart('today 20:00', 'UTC', Date.UTC(2027, 0, 1, 23)), /in the future/);
+  assert.throws(() => parseSessionStart('tomorrow 02:30', 'America/New_York', Date.UTC(2027, 2, 13, 18)), /existing date and time/);
+  assert.throws(() => parseSessionStart('tomorrow 01:30', 'America/New_York', Date.UTC(2027, 10, 6, 18)), /ambiguous/);
+});
+
+test('only one contender gets the final spot and changing or releasing it is consistent', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
+  const path = join(directory, 'sessions.sqlite');
+  const first = new Sessions(path);
+  const second = new Sessions(path);
+  t.after(() => {
+    first.close();
+    second.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const session = first.create(sessionDraft);
+  const { id } = session;
+  assert.deepEqual(first.attendance(id), [{ userId: session.organizerId, status: 'going' }]);
+  assert.deepEqual(first.changeAttendance(id, 'two', 'maybe', now), { session });
+  const contenders = await Promise.all([
+    Promise.resolve().then(() => first.changeAttendance(id, 'two', 'going', now)),
+    Promise.resolve().then(() => second.changeAttendance(id, 'three', 'late', now)),
+  ]);
+  assert.equal(contenders.filter((result) => result === 'full').length, 1);
+  const winner = contenders[0] === 'full' ? 'three' : 'two';
+  const loser = winner === 'two' ? 'three' : 'two';
+  assert.deepEqual(second.changeAttendance(id, winner, 'late', now), { session });
+  assert.deepEqual(first.changeAttendance(id, winner, 'leave', now), { session });
+  assert.deepEqual(second.changeAttendance(id, loser, 'going', now), { session });
+  assert.deepEqual(first.attendance(id).filter(({ status }) => status !== 'maybe'), [
+    { userId: session.organizerId, status: 'going' },
+    { userId: loser, status: 'going' },
+  ]);
+  assert.deepEqual(first.changeAttendance(id, session.organizerId, 'leave', now), { session });
+  assert.deepEqual(first.changeAttendance(id, winner, 'going', now), { session });
+});
+
+test('preserves unlimited sessions, attendance, and button IDs across a restart', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'sessions.sqlite');
+  const first = new Sessions(path);
+  const heroUrl = 'https://cdn2.steamgriddb.com/hero/portal.png';
+  const session = first.create({ ...sessionDraft, heroUrl, playerLimit: null });
+  for (const userId of ['100000000000000002', '100000000000000003', '100000000000000004']) {
+    assert.deepEqual(first.changeAttendance(session.id, userId, 'going', now), { session });
+  }
+  first.close();
+
+  const reopened = new Sessions(path);
+  t.after(() => reopened.close());
+  const storedSession = reopened.get(session.id);
+  assert.deepEqual(storedSession, session);
+  const payload = sessionMessage(storedSession, reopened.attendance(session.id));
+  const { components } = payload.components[0].toJSON();
+  assert.equal(payload.flags, MessageFlags.IsComponentsV2);
+  assert.equal(components[0].items[0].media.url, heroUrl);
+  assert.match(components[1].content, /^# Portal 2\nHosted by /);
+  const text = components.filter((item) => item.type === ComponentType.TextDisplay).map(({ content }) => content);
+  assert.ok(text.some((content) => content.includes('**4 confirmed** · Unlimited spots')));
+  assert.ok(text.some((content) => content.includes(`**Starts** <t:${session.startsAt / 1000}:F> · <t:${session.startsAt / 1000}:R>`)));
+  assert.ok(text.some((content) => content.startsWith('**✅ Going (4)**')));
+  assert.deepEqual(components.at(-1).components.map(({ custom_id }) => custom_id), [
+    `session:${session.id}:going`, `session:${session.id}:late`, `session:${session.id}:maybe`, `session:${session.id}:leave`,
+  ]);
+  assert.deepEqual(reopened.changeAttendance(session.id, '100000000000000003', 'late', now), { session });
+  assert.equal(reopened.changeAttendance(session.id, '100000000000000003', 'leave', session.startsAt), 'closed');
+});
+
+test('older sessions keep their attendance when the artwork column is added', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
+  const path = join(directory, 'sessions.sqlite');
+  const first = new Sessions(path);
+  const session = first.create(sessionDraft);
+  first.changeAttendance(session.id, '100000000000000002', 'going', now);
+  first.close();
+
+  const legacy = new DatabaseSync(path);
+  legacy.exec(`
+    ALTER TABLE sessions DROP COLUMN heroUrl;
+    ALTER TABLE sessions ADD COLUMN endsAt INTEGER CHECK (endsAt > startsAt);
+  `);
+  const legacyEnd = session.startsAt + 3600000;
+  legacy.prepare('UPDATE sessions SET endsAt = ? WHERE id = ?').run(legacyEnd, session.id);
+  legacy.prepare('DELETE FROM attendance WHERE sessionId = ? AND userId = ?').run(session.id, session.organizerId);
+  legacy.close();
+
+  const migrated = new Sessions(path);
+  t.after(() => {
+    migrated.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const stored = migrated.get(session.id);
+  assert.deepEqual(stored, session);
+  const attendees = migrated.attendance(session.id);
+  assert.deepEqual(attendees, [{ userId: '100000000000000002', status: 'going' }]);
+  const card = sessionMessage(stored, attendees).components[0].toJSON();
+  assert.equal(card.components[0].type, ComponentType.TextDisplay);
+  assert.ok(card.components.some(({ content }) => content?.includes('**1 / 2 confirmed** · 1 spot open')));
+  assert.ok(card.components.every(({ content }) => !content?.includes('**Ends**')));
+
+  const readOnly = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(readOnly.prepare('SELECT endsAt FROM sessions WHERE id = ?').get(session.id).endsAt, legacyEnd);
+  } finally {
+    readOnly.close();
+  }
+});
+
+test('German session cards translate the roster and buttons without changing their IDs', () => {
+  const session = { ...sessionDraft, id: 42, heroUrl: 'https://cdn2.steamgriddb.com/hero/portal.png' };
+  const people = [{ userId: session.organizerId, status: 'going' }];
+  const card = sessionMessage(session, people, 'de').components[0].toJSON();
+  assert.equal(card.components[0].items[0].description, 'Spielgrafik zu Portal 2');
+  assert.match(card.components[1].content, /Organisiert von/);
+  assert.ok(card.components.some(({ content }) => content?.includes('**1 / 2 zugesagt** · 1 freier Platz')));
+  assert.ok(card.components.some(({ content }) => content?.startsWith('**✅ Zugesagt (1)**')));
+  assert.deepEqual(card.components.at(-1).components.map(({ label, custom_id }) => [label, custom_id]), [
+    ['Zusagen', 'session:42:going'], ['Komme später', 'session:42:late'],
+    ['Vielleicht', 'session:42:maybe'], ['Abmelden', 'session:42:leave'],
+  ]);
+});

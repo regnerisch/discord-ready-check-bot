@@ -1,0 +1,15 @@
+services:
+  bot:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_PATH: /app/data/ready-check.sqlite
+    volumes:
+      - bot-data:/app/data
+
+volumes:
+  bot-data:
