@@ -87,9 +87,11 @@ test('plain DM answers advance the setup and publish only after confirmation', a
     editReply(reply) { assert.match(reply.content, /Continue in/); },
   }, target);
 
-  assert.match(content(dm), /Type its name/);
+  assert.match(content(dm), /Search for a game or enter a custom title/);
   assert.equal(await typed(wizard, 'Portal', 'public', ChannelType.GuildText), undefined);
-  const found = await typed(wizard, 'Portal', 'results', ChannelType.DM, edits);
+  assert.match((await typed(wizard, 'Portal', 'unprompted', ChannelType.DM, edits)).content, /Use \*\*Search games\*\*/);
+  const search = await action(wizard, dm, ':search', 'button');
+  const found = await action(wizard, search.custom_id, null, 'modal', { query: 'Portal' }, 'setup', 'results', edits);
   assert.match(content(found), /Choose a game from the search results/);
   assert.match(content(edits.get('setup')), /\*\*Current:\*\* Portal/);
   assert.equal(edits.get('setup').components.length, 1);
@@ -101,18 +103,18 @@ test('plain DM answers advance the setup and publish only after confirmation', a
   const stale = await action(wizard, dm, ':cancel', 'button');
   assert.match(stale.content, /latest message/);
   const chooseLimit = await action(wizard, found, ':game', 'select', '25', 'results', 'limit', edits);
-  assert.match(content(chooseLimit), /player limit/);
+  assert.match(content(chooseLimit), /participant limit/);
   assert.equal(component(chooseLimit, ':limit'), undefined);
   assert.match(content(edits.get('results')), /\*\*Current:\*\* Portal 2/);
   const back = await action(wizard, chooseLimit, ':back', 'button', null, 'limit', 'game-again', edits);
   assert.match(content(back), /\*\*Current:\*\* Portal 2/);
   assert.ok(component(back, ':game'));
-  assert.equal(component(back, ':back'), undefined);
+  assert.ok(component(back, ':back'));
   await action(wizard, back, ':game', 'select', '25', 'game-again');
   for (const invalidLimit of ['1', '-2', '2.5', 'unlimited', '9007199254740992']) {
     const invalid = await typed(wizard, invalidLimit, `invalid-limit-${invalidLimit}`);
-    assert.match(content(invalid), /Enter 0 for unlimited players/);
-    assert.match(content(invalid), /Enter the player limit/);
+    assert.match(content(invalid), /Enter 0 for unlimited participants/);
+    assert.match(content(invalid), /Enter the participant limit/);
   }
   const unlimitedTime = await typed(wizard, '0', 'unlimited-time');
   assert.match(content(unlimitedTime), /Enter the start date and time/);
@@ -161,13 +163,15 @@ test('the number of SteamGridDB results determines whether a choice is needed', 
       return null;
     },
   });
+  let initial;
   await wizard.start({
-    user: { ...user, async send() { return prompt('setup', edits); } },
+    user: { ...user, async send(message) { initial = message; return prompt('setup', edits); } },
     deferReply() {},
     editReply() {},
   }, target);
 
-  const missing = await typed(wizard, 'No match', 'missing', ChannelType.DM, edits);
+  const search = await action(wizard, initial, ':search', 'button');
+  const missing = await action(wizard, search.custom_id, null, 'modal', { query: 'No match' }, 'setup', 'missing', edits);
   assert.match(content(missing), /No games found/);
   assert.equal(component(missing, ':game'), undefined);
 
@@ -176,7 +180,7 @@ test('the number of SteamGridDB results determines whether a choice is needed', 
   assert.deepEqual(artworkRequests, []);
 
   const single = await typed(wizard, 'Portal sequel', 'single', ChannelType.DM, edits);
-  assert.match(content(single), /Selected game: \*\*Portal 2\*\*/);
+  assert.match(content(single), /Session: \*\*Portal 2\*\*/);
   assert.equal(component(single, ':game'), undefined);
   assert.match(content(edits.get('multiple')), /\*\*Current:\*\* Portal 2/);
   assert.deepEqual(artworkRequests, [25]);
@@ -198,9 +202,11 @@ test('search results beyond the Discord dropdown limit remain selectable', async
     async search() { return games; },
     async hero(id) { assert.equal(id, 27); return null; },
   });
-  await wizard.start({ user: { ...user, async send() { return prompt('setup'); } }, deferReply() {}, editReply() {} }, target);
+  let initial;
+  await wizard.start({ user: { ...user, async send(message) { initial = message; return prompt('setup'); } }, deferReply() {}, editReply() {} }, target);
 
-  const firstPage = await typed(wizard, 'Game', 'results');
+  const search = await action(wizard, initial, ':search', 'button');
+  const firstPage = await action(wizard, search.custom_id, null, 'modal', { query: 'Game' }, 'setup', 'results');
   assert.equal(component(firstPage, ':game').options.length, 25);
   const lastPage = await action(wizard, firstPage, ':next-games', 'button', null, 'results');
   assert.deepEqual(component(lastPage, ':game').options.map(({ label }) => label), ['Game 26', 'Game 27']);
@@ -208,19 +214,22 @@ test('search results beyond the Discord dropdown limit remain selectable', async
   assert.equal(component(back, ':game').options[0].label, 'Game 1');
   const next = await action(wizard, back, ':next-games', 'button', null, 'results');
   const selected = await action(wizard, next, ':game', 'select', '27', 'results');
-  assert.match(content(selected), /Selected game: \*\*Game 27\*\*/);
+  assert.match(content(selected), /Session: \*\*Game 27\*\*/);
 });
 
-test('without SteamGridDB the entered game name can be published and stored', async (t) => {
-  for (const dm of [true, false]) {
-    await t.test(dm ? 'direct message' : 'private form', async (scenario) => {
+test('a custom title can be published without a game lookup and previews the fallback artwork', async (t) => {
+  for (const [dm, gamesEnabled] of [[true, false], [true, true], [false, true], [false, false]]) {
+    await t.test(`${dm ? 'DM' : 'private form'}, SteamGridDB ${gamesEnabled ? 'enabled' : 'disabled'}`, async (scenario) => {
       const sessions = new Sessions(':memory:');
       scenario.after(() => sessions.close());
       let published;
       const wizard = new SessionWizard(async (draft) => {
         published = sessions.create(draft, target);
         return { published: true, content: 'Session posted.' };
-      });
+      }, gamesEnabled ? {
+        async search() { assert.fail('A custom title should not trigger a search'); },
+        async hero() { assert.fail('A custom title should not request game artwork'); },
+      } : undefined);
 
       let initial;
       await wizard.start({
@@ -238,22 +247,25 @@ test('without SteamGridDB the entered game name can be published and stored', as
           return { id: 'setup' };
         },
       }, target);
-      assert.match(content(initial), /Enter game name/);
+      assert.equal(!!component(initial, ':search'), gamesEnabled);
+      assert.equal(component(initial, ':custom-title').label, 'Enter custom title');
 
       const gameName = 'Friday Co-op';
+      let limit;
+      if (dm && !gamesEnabled) {
+        limit = await typed(wizard, gameName, 'limit');
+      } else {
+        const nameForm = await action(wizard, initial, ':custom-title', 'button');
+        const empty = await action(wizard, nameForm.custom_id, null, 'modal', { title: '  ' });
+        assert.match(content(empty), /Enter a session title\./);
+        limit = await action(wizard, nameForm.custom_id, null, 'modal', { title: gameName }, dm ? 'next' : 'setup', 'limit');
+      }
+      assert.match(content(limit), /Session: \*\*Friday Co-op\*\*/);
       let review;
       if (dm) {
-        const limit = await typed(wizard, gameName, 'limit');
-        assert.match(content(limit), /Selected game: \*\*Friday Co-op\*\*/);
-        assert.equal(component(limit, ':game'), undefined);
         await typed(wizard, '2', 'time');
         review = await typed(wizard, 'tomorrow 20:00', 'review');
       } else {
-        assert.equal(component(initial, ':search').label, 'Enter game name');
-        const nameForm = await action(wizard, initial, ':search', 'button');
-        const empty = await action(wizard, nameForm.custom_id, null, 'modal', { query: '  ' });
-        assert.match(content(empty), /Enter a game name\./);
-        const limit = await action(wizard, nameForm.custom_id, null, 'modal', { query: gameName });
         const limitForm = await action(wizard, limit, ':limit', 'button');
         const time = await action(wizard, limitForm.custom_id, null, 'modal', { players: '2' });
         const timeForm = await action(wizard, time, ':time', 'button');
@@ -261,8 +273,9 @@ test('without SteamGridDB the entered game name can be published and stored', as
       }
 
       const card = review.components[0].toJSON();
-      assert.equal(card.components[0].type, ComponentType.TextDisplay);
-      assert.match(card.components[0].content, /^# Friday Co-op\n/);
+      assert.equal(card.components[0].items[0].media.url, 'attachment://session-artwork.png');
+      assert.equal(review.files[0].name, 'session-artwork.png');
+      assert.match(card.components[1].content, /^# Friday Co-op\n/);
       await action(wizard, review, ':publish', 'button', null, dm ? 'review' : 'setup');
       const stored = sessions.get(published.id, target);
       assert.equal(stored.gameName, gameName);
@@ -324,13 +337,13 @@ test('German mode uses German menus, forms, validation, and preview when DMs are
     editReply(message) { reply = message; return { id: 'setup' }; },
   }, { ...target, locale: 'de' });
   assert.equal(await typed(wizard, 'Portal', 'public', ChannelType.DM), undefined);
-  assert.match(content(reply), /Suche nach einem Spiel/);
-  assert.equal(component(reply, ':search').label, 'Spiele suchen');
+  assert.match(content(reply), /Suche ein Spiel oder gib einen freien Titel ein/);
+  assert.equal(component(reply, ':search').label, 'Spiel suchen');
   const search = await action(wizard, reply, ':search', 'button');
   assert.equal(search.components[0].component.custom_id, 'query');
   assert.equal(search.components[0].label, 'Spielname');
   const limit = await action(wizard, search.custom_id, null, 'modal', { query: 'Portal 2' });
-  assert.match(content(limit), /Ausgewähltes Spiel: \*\*Portal 2\*\*/);
+  assert.match(content(limit), /Termin: \*\*Portal 2\*\*/);
   const limitModal = await action(wizard, limit, ':limit', 'button');
   const invalid = await action(wizard, limitModal.custom_id, null, 'modal', { players: '1' });
   assert.match(content(invalid), /Gib 0 für unbegrenzt/);
@@ -341,6 +354,8 @@ test('German mode uses German menus, forms, validation, and preview when DMs are
   assert.match(timeModal.components[0].component.placeholder, /morgen um 20 Uhr/);
   const review = await action(wizard, timeModal.custom_id, null, 'modal', { start: 'morgen um 20 Uhr' });
   const card = review.components[0].toJSON();
+  assert.equal(card.components[0].type, ComponentType.TextDisplay);
+  assert.deepEqual(review.files, []);
   assert.ok(card.components.some(({ content }) => content?.includes('**1 zugesagt** · Unbegrenzt viele Plätze')));
   assert.equal(component(review, ':publish').label, 'Termin veröffentlichen');
   const cancelled = await action(wizard, review, ':cancel', 'button');

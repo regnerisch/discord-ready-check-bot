@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
-  ApplicationCommandType, ApplicationIntegrationType, ChannelType, DiscordAPIError, Events, InteractionContextType, PermissionFlagsBits,
+  ApplicationCommandType, ApplicationIntegrationType, ChannelType, Collection, DiscordAPIError, Events, InteractionContextType,
+  MessageFlags, PermissionFlagsBits,
 } from 'discord.js';
 import { Bot } from '../dist/bot.js';
 import { Sessions } from '../dist/sessions.js';
@@ -67,7 +69,7 @@ test('setup checks permissions and isolates the settings and publication channel
           type: ChannelType.GuildText,
           guildId: channels.get(channelId),
           guild: { members: { me: {} } },
-          permissionsFor: () => ({ has: () => channelId !== '212' }),
+          permissionsFor: () => ({ has: (flags) => channelId !== '212' && !(channelId === '201' && flags === PermissionFlagsBits.AttachFiles) }),
           async send(payload) {
             sent.push({ channelId, payload });
             return { url: 'https://discord.com/channels/test/message' };
@@ -114,10 +116,28 @@ test('setup checks permissions and isolates the settings and publication channel
 
   const draft = { gameId: null, gameName: 'Co-op', heroUrl: null, organizerId: '500', startsAt: Date.now() + 120000, playerLimit: 2 };
   assert.match((await bot.publishSession(draft, first)).content, /Session posted/);
-  assert.match((await bot.publishSession(draft, second)).content, /Spieltermin veröffentlicht/);
+  assert.match((await bot.publishSession(draft, second)).content, /Termin veröffentlicht/);
   assert.deepEqual(sent.map(({ channelId }) => channelId), ['201', '211']);
-  assert.match(sent[1].payload.components[0].toJSON().components[0].content, /Organisiert von/);
+  assert.deepEqual(sent[0].payload.files, []);
+  const artwork = sent[1].payload.files[0];
+  assert.equal(artwork.name, 'session-artwork.png');
+  assert.equal((await readFile(artwork.attachment)).subarray(1, 4).toString(), 'PNG');
+  assert.equal(sent[1].payload.components[0].toJSON().components[0].items[0].media.url, `attachment://${artwork.name}`);
   assert.equal(sessions.changeAttendance(1, second, '501', 'going', Date.now()), 'missing');
   assert.equal(sessions.changeAttendance(1, { ...first, channelId: '211' }, '501', 'going', Date.now()), 'missing');
   assert.equal(sessions.changeAttendance(1, first, '501', 'going', Date.now()).session.guildId, '200');
+
+  let edited;
+  await bot.changeAttendance({
+    user: { id: '501' },
+    deferUpdate() {},
+    message: {
+      attachments: new Collection([['300', { id: '300', name: artwork.name }]]),
+      flags: { has: (flag) => flag === MessageFlags.IsComponentsV2 },
+      async edit(payload) { edited = payload; },
+    },
+  }, 2, second, 'going', 'de');
+  assert.equal(edited.components[0].toJSON().components[0].items[0].media.url, `attachment://${artwork.name}`);
+  assert.deepEqual(edited.attachments, [{ id: '300' }]);
+  assert.equal(edited.files, undefined);
 });

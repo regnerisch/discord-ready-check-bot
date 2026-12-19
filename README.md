@@ -1,6 +1,6 @@
 # Ready Check
 
-Ready Check schedules game sessions on Discord. Each server has its own session channel, language, and time zone. Members can respond with **Going**, **Running late**, **Maybe**, or **Leave**.
+Ready Check schedules game sessions and community events on Discord. Each server has its own session channel, language, and time zone. Members can respond with **Going**, **Running late**, **Maybe**, or **Leave**.
 
 ## Install the hosted bot
 
@@ -15,7 +15,7 @@ Run `/setup` again to change the server settings. Sessions already posted keep t
 1. Install Docker with Docker Compose and copy `.env.example` to `.env` in your deployment directory.
 2. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application. Copy its Application ID from **General Information** to `DISCORD_APPLICATION_ID`. Open **Bot**, generate a token, and set `DISCORD_TOKEN` in `.env`.
 3. Use the application's **Installation** settings to install it on your server with the `bot` and `applications.commands` scopes. Grant the bot **View Channel**, **Send Messages**, and **Embed Links** in the session channel. The bot uses no privileged intents.
-4. For game search and artwork, create a [SteamGridDB API key](https://www.steamgriddb.com/profile/preferences/api) and set `STEAMGRIDDB_API_KEY` in `.env`. Leave it empty to use manually entered game names.
+4. For game search and artwork, create a [SteamGridDB API key](https://www.steamgriddb.com/profile/preferences/api) and set `STEAMGRIDDB_API_KEY` in `.env`. Custom titles work with or without the key.
 
 Keep `.env` local. It contains the bot token and API key and is excluded from Git and the Docker build context.
 
@@ -46,11 +46,13 @@ If Discord reports **Missing Access** (`50001`), verify the text channel selecte
 ## Schedule a session
 
 1. Run `/create` on the configured server. Continue in the bot's direct message. If Discord blocks direct messages, the setup opens in a private response in the channel where you ran the command.
-2. In the DM, type the game's title. With SteamGridDB, a single search result is selected automatically. When there are multiple results, choose a game from the menu. Use **More results** to see the next page if there are more than 25. With manual entry, the name you type becomes the session title. Reply with `0` for unlimited players or a whole number of at least `2` for a limit. In the private server response, use **Search games** or **Enter game name**, then **Set player limit**.
+2. Choose **Search games** to use a SteamGridDB game as the title, or **Enter custom title** for a session without a linked game. A single search result is selected automatically. If there are multiple results, choose a game from the menu. Use **More results** if there are more than 25. Without SteamGridDB, you can also type a title directly in the DM. Then reply with `0` for unlimited participants or a whole number of at least `2` for a limit. In the private server response, use **Set participant limit**.
 3. Enter the start when prompted in the DM, or use **Set time** in the private server response. Try `tomorrow 20:00`, `Friday at 8pm`, or `YYYY-MM-DD HH:mm`. The input uses the server's configured time zone. Discord displays posted times in each viewer's local time zone.
 4. Review the preview and click **Publish session**. The organizer is added as **Going** and takes one spot. Drafts expire after 15 minutes or when the bot restarts.
 
 In DMs, each step gets its own card. Completed cards show the accepted answer. Use **Back** to revise the previous step.
+
+Custom-title sessions show a calendar illustration in the preview. To show it on published sessions, grant Ready Check **Attach Files** in the session channel.
 
 Use `/setup` to switch the server's bot messages and date input between English and German. German mode also accepts English date phrases.
 

@@ -9,7 +9,7 @@ import { IANAZone } from 'luxon';
 import type { readConfig } from './config.js';
 import { availableLocales, defaultLocale, formatMessage, getLocale } from './i18n.js';
 import type { Locale } from './i18n.js';
-import { noMentions, sessionMessage } from './session-message.js';
+import { fallbackArtworkFile, noMentions, sessionMessage } from './session-message.js';
 import { SessionWizard } from './session-wizard.js';
 import type { PublishResult } from './session-wizard.js';
 import type { AttendanceAction, GuildSettings, SessionDraft, Sessions, SessionTarget } from './sessions.js';
@@ -184,9 +184,14 @@ export class Bot {
       }
       if (draft.startsAt <= Date.now()) return { published: false, content: copy.date.past };
 
+      const attachArtwork = draft.gameId === null && !draft.heroUrl
+        && channel.permissionsFor(channel.guild.members.me ?? await channel.guild.members.fetchMe())?.has(PermissionFlagsBits.AttachFiles);
       // Persist first so the buttons work even if Discord accepts the post and the response is lost.
       const session = this.sessions.create(draft, target);
-      const message = await channel.send(sessionMessage(session, this.sessions.attendance(session.id), locale));
+      const message = await channel.send({
+        ...sessionMessage(session, this.sessions.attendance(session.id), locale, attachArtwork),
+        files: attachArtwork ? [fallbackArtworkFile] : [],
+      });
       return { published: true, content: formatMessage(locale, copy.bot.posted, { url: message.url }) };
     } catch (error) {
       if (!(error instanceof DiscordAPIError)) throw error;
@@ -223,7 +228,12 @@ export class Bot {
 
       try {
         const people = this.sessions.attendance(id);
-        const message = sessionMessage(result.session, people, locale);
+        const attachments = interaction.message.attachments;
+        const showFallback = attachments.some(({ name }) => name === fallbackArtworkFile.name);
+        const message = {
+          ...sessionMessage(result.session, people, locale, showFallback),
+          attachments: showFallback ? attachments.map(({ id }) => ({ id })) : undefined,
+        };
         if (interaction.message.flags.has(MessageFlags.IsComponentsV2)) {
           await interaction.message.edit(message);
         } else {

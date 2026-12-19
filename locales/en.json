@@ -1,6 +1,6 @@
 {
   "bot": {
-    "commandDescription": "Start the guided setup for a game session",
+    "commandDescription": "Start the guided setup for a session",
     "wrongChannel": "The configured session channel must be a text channel on this server.",
     "setup": {
       "description": "Configure Ready Check for this server",
@@ -33,15 +33,21 @@
     "gameModal": "Find a game",
     "gameName": "Game name",
     "gameExample": "e.g. Deep Rock Galactic",
-    "enterGameName": "Enter game name",
-    "gameNameReply": "Reply with the name you want on the session card.",
+    "chooseSource": "Search for a game or enter a custom title.",
+    "chooseSourceHelp": "Use **Search games** or **Enter custom title** on the setup card.",
+    "enterTitle": "Enter custom title",
+    "titleLabel": "Session title",
+    "titleExample": "e.g. Community Night",
+    "titleReply": "Reply with the title you want on the session card.",
+    "titleRequired": "Enter a session title.",
+    "titleTooLong": "Enter a session title of up to 100 characters.",
     "gameNameRequired": "Enter a game name.",
     "selectCurrent": "Choose a game from the current search results.",
     "queryTooLong": "Enter a game name of up to 100 characters.",
     "noResults": "No games found. Try another title.",
     "searchFailed": "Game search is temporarily unavailable. Try again.",
-    "limitRule": "Enter 0 for unlimited players or a whole number of at least 2.",
-    "limitLabel": "Player limit",
+    "limitRule": "Enter 0 for unlimited participants or a whole number of at least 2.",
+    "limitLabel": "Participant limit",
     "limitExample": "0 for unlimited, or 2 or more",
     "setStart": "Set the start time",
     "publishUnconfirmed": "I couldn’t confirm that the session was posted. Check the session channel before trying again.",
@@ -52,7 +58,7 @@
     "nextGames": "More results",
     "releaseYear": "Released in {year}",
     "searchGames": "Search games",
-    "setLimit": "Set player limit",
+    "setLimit": "Set participant limit",
     "setTime": "Set time",
     "publish": "Publish session",
     "editTime": "Edit time",
@@ -68,10 +74,10 @@
       "dm": "Type its name here. If the search returns one result, I’ll select it automatically.",
       "form": "Use **Search games** to enter a title."
     },
-    "limitTitle": "Enter the player limit.",
+    "limitTitle": "Enter the participant limit.",
     "limitHelp": {
-      "dm": "Selected game: **{game}**\nReply with `0` for unlimited players or a whole number of at least `2`.",
-      "form": "Selected game: **{game}**\nEnter `0` for unlimited players or a whole number of at least `2`."
+      "dm": "Session: **{title}**\nReply with `0` for unlimited participants or a whole number of at least `2`.",
+      "form": "Session: **{title}**\nEnter `0` for unlimited participants or a whole number of at least `2`."
     },
     "timeTitle": "Enter the start date and time.",
     "reviewTitle": "Review your session.",
@@ -92,6 +98,7 @@
     "confirmed": "{count} confirmed",
     "starts": "Starts",
     "artwork": "{title} artwork",
+    "fallbackArtwork": "Calendar with a check mark",
     "hostedBy": "Hosted by <@{id}>",
     "more": "+{count} more",
     "groups": {

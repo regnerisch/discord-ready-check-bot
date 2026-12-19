@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder,
   MediaGalleryItemBuilder, MessageFlags, SeparatorBuilder, TextDisplayBuilder,
@@ -8,6 +9,11 @@ import type { Locale } from './i18n.js';
 import type { Attendance, Session, SessionDraft } from './sessions.js';
 
 export const noMentions: MessageMentionOptions = { parse: [], repliedUser: false };
+
+export const fallbackArtworkFile = {
+  attachment: fileURLToPath(new URL('../assets/session-artwork.png', import.meta.url)),
+  name: 'session-artwork.png',
+};
 
 const attendanceGroups = [
   { status: 'going', emoji: '✅', style: ButtonStyle.Success },
@@ -25,7 +31,7 @@ function roster(members: Attendance[], locale: Locale): string {
   return lines.join('\n');
 }
 
-export function sessionCard(session: SessionDraft, people: Attendance[], locale: Locale = defaultLocale) {
+export function sessionCard(session: SessionDraft, people: Attendance[], locale: Locale = defaultLocale, showFallback = false) {
   const copy = getLocale(locale).messages.card;
   const occupied = people.filter((person) => person.status !== 'maybe').length;
   const open = session.playerLimit === null ? null : session.playerLimit - occupied;
@@ -36,9 +42,11 @@ export function sessionCard(session: SessionDraft, people: Attendance[], locale:
 
   const title = session.gameName.replace(/\s+/g, ' ').trim().slice(0, 256).toWellFormed();
   const card = new ContainerBuilder().setAccentColor(0x5865f2);
-  if (session.heroUrl) {
+  const artwork = session.heroUrl ?? (showFallback ? `attachment://${fallbackArtworkFile.name}` : null);
+  if (artwork) {
     card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
-      new MediaGalleryItemBuilder().setURL(session.heroUrl).setDescription(formatMessage(locale, copy.artwork, { title })),
+      new MediaGalleryItemBuilder().setURL(artwork)
+        .setDescription(session.heroUrl ? formatMessage(locale, copy.artwork, { title }) : copy.fallbackArtwork),
     ));
   }
   return card
@@ -52,7 +60,7 @@ export function sessionCard(session: SessionDraft, people: Attendance[], locale:
     }));
 }
 
-export function sessionMessage(session: Session, people: Attendance[], locale: Locale = defaultLocale) {
+export function sessionMessage(session: Session, people: Attendance[], locale: Locale = defaultLocale, showFallback = false) {
   const copy = getLocale(locale).messages.card;
   const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...attendanceGroups.map(({ status, style, emoji }) => new ButtonBuilder()
@@ -62,7 +70,7 @@ export function sessionMessage(session: Session, people: Attendance[], locale: L
 
   return {
     flags: MessageFlags.IsComponentsV2 as const,
-    components: [sessionCard(session, people, locale).addActionRowComponents(buttons)],
+    components: [sessionCard(session, people, locale, showFallback).addActionRowComponents(buttons)],
     allowedMentions: noMentions,
   };
 }

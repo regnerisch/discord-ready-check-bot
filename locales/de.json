@@ -1,23 +1,23 @@
 {
   "bot": {
-    "commandDescription": "Starte die geführte Erstellung eines Spieltermins",
+    "commandDescription": "Starte die geführte Erstellung eines Termins",
     "wrongChannel": "Der konfigurierte Terminkanal muss ein Textkanal auf diesem Server sein.",
     "setup": {
       "description": "Ready Check für diesen Server einrichten",
-      "channel": "Textkanal für veröffentlichte Spieltermine",
+      "channel": "Textkanal für veröffentlichte Termine",
       "language": "Sprache für Bot-Nachrichten und Datumseingaben",
       "timeZone": "IANA-Zeitzone wie UTC oder Europe/Berlin",
       "required": "Ready Check muss noch eingerichtet werden. Bitte jemanden mit der Berechtigung „Server verwalten“, `/setup` auszuführen.",
       "forbidden": "Für `/setup` brauchst du die Berechtigung „Server verwalten“.",
       "invalidTimeZone": "Gib eine IANA-Zeitzone wie `UTC` oder `Europe/Berlin` ein.",
-      "saved": "Ready Check ist eingerichtet. Termine erscheinen in <#{channelId}>. Die Zeitzone ist **{timeZone}**. Mit `/create` erstellst du einen Spieltermin."
+      "saved": "Ready Check ist eingerichtet. Termine erscheinen in <#{channelId}>. Die Zeitzone ist **{timeZone}**. Mit `/create` erstellst du einen Termin."
     },
-    "posted": "Spieltermin veröffentlicht. {url}",
+    "posted": "Termin veröffentlicht. {url}",
     "channelAccess": "Ich kann in <#{channelId}> nichts veröffentlichen. Bitte gib Ready Check im Terminkanal die Berechtigungen „Kanal ansehen“, „Nachrichten senden“ und „Links einbetten“.",
     "missingChannel": "Ich finde den Terminkanal nicht. Bitte lass DISCORD_CHANNEL_ID von jemandem aus der Serververwaltung prüfen.",
     "attendance": {
-      "missing": "Dieser Spieltermin wurde nicht gefunden.",
-      "closed": "Der Spieltermin hat begonnen. Die Anmeldung ist geschlossen.",
+      "missing": "Dieser Termin wurde nicht gefunden.",
+      "closed": "Der Termin hat begonnen. Die Anmeldung ist geschlossen.",
       "full": "Alle Plätze sind belegt. Du kannst weiterhin „Vielleicht“ auswählen."
     },
     "refreshFailed": "Deine Antwort ist gespeichert, aber ich konnte den Terminbeitrag nicht aktualisieren. Versuche es mit einem erneuten Klick."
@@ -33,26 +33,32 @@
     "gameModal": "Spiel suchen",
     "gameName": "Spielname",
     "gameExample": "z. B. Deep Rock Galactic",
-    "enterGameName": "Spielname eingeben",
-    "gameNameReply": "Antworte mit dem Namen, der auf der Terminkarte stehen soll.",
+    "chooseSource": "Suche ein Spiel oder gib einen freien Titel ein.",
+    "chooseSourceHelp": "Nutze **Spiel suchen** oder **Freien Titel eingeben** auf der aktuellen Karte.",
+    "enterTitle": "Freien Titel eingeben",
+    "titleLabel": "Termintitel",
+    "titleExample": "z. B. Community-Abend",
+    "titleReply": "Antworte mit dem Titel, der auf der Terminkarte stehen soll.",
+    "titleRequired": "Gib einen Termintitel ein.",
+    "titleTooLong": "Gib einen Termintitel mit höchstens 100 Zeichen ein.",
     "gameNameRequired": "Gib einen Spielnamen ein.",
     "selectCurrent": "Wähle ein Spiel aus den aktuellen Suchergebnissen.",
     "queryTooLong": "Gib einen Spielnamen mit höchstens 100 Zeichen ein.",
     "noResults": "Keine Spiele gefunden. Versuche einen anderen Titel.",
     "searchFailed": "Die Spielsuche ist vorübergehend nicht verfügbar. Versuche es gleich noch einmal.",
     "limitRule": "Gib 0 für unbegrenzt oder eine ganze Zahl ab 2 ein.",
-    "limitLabel": "Spielerlimit",
+    "limitLabel": "Teilnehmerlimit",
     "limitExample": "0 für unbegrenzt oder 2 und mehr",
     "setStart": "Startzeit festlegen",
-    "publishUnconfirmed": "Ich konnte nicht bestätigen, dass der Spieltermin veröffentlicht wurde. Prüfe den Terminkanal, bevor du es erneut versuchst.",
+    "publishUnconfirmed": "Ich konnte nicht bestätigen, dass der Termin veröffentlicht wurde. Prüfe den Terminkanal, bevor du es erneut versuchst.",
     "current": "**Aktuell:** {answer}",
     "invalidStart": "Gib eine gültige Startzeit ein.",
     "selectGame": "Spiel auswählen",
     "previousGames": "Vorherige Treffer",
     "nextGames": "Weitere Treffer",
     "releaseYear": "Erschienen {year}",
-    "searchGames": "Spiele suchen",
-    "setLimit": "Spielerlimit festlegen",
+    "searchGames": "Spiel suchen",
+    "setLimit": "Teilnehmerlimit festlegen",
     "setTime": "Startzeit festlegen",
     "publish": "Termin veröffentlichen",
     "editTime": "Startzeit ändern",
@@ -61,20 +67,20 @@
     "resultsTitle": "Wähle ein Spiel aus den Suchergebnissen.",
     "resultsHelp": {
       "dm": "Wähle das gewünschte Spiel oder gib einen anderen Suchbegriff ein.",
-      "form": "Wähle das gewünschte Spiel oder starte über **Spiele suchen** eine neue Suche."
+      "form": "Wähle das gewünschte Spiel oder starte über **Spiel suchen** eine neue Suche."
     },
     "searchTitle": "Suche nach einem Spiel.",
     "searchHelp": {
       "dm": "Gib den Namen des Spiels ein. Wenn die Suche nur einen Treffer liefert, übernehme ich ihn automatisch.",
-      "form": "Gib über **Spiele suchen** einen Titel ein."
+      "form": "Gib über **Spiel suchen** einen Spielnamen ein."
     },
-    "limitTitle": "Gib das Spielerlimit ein.",
+    "limitTitle": "Gib das Teilnehmerlimit ein.",
     "limitHelp": {
-      "dm": "Ausgewähltes Spiel: **{game}**\nAntworte mit `0` für unbegrenzt oder mit einer ganzen Zahl ab `2`.",
-      "form": "Ausgewähltes Spiel: **{game}**\nGib `0` für unbegrenzt oder eine ganze Zahl ab `2` ein."
+      "dm": "Termin: **{title}**\nAntworte mit `0` für unbegrenzt oder mit einer ganzen Zahl ab `2`.",
+      "form": "Termin: **{title}**\nGib `0` für unbegrenzt oder eine ganze Zahl ab `2` ein."
     },
     "timeTitle": "Gib Datum und Uhrzeit für den Start ein.",
-    "reviewTitle": "Prüfe deinen Spieltermin.",
+    "reviewTitle": "Prüfe deinen Termin.",
     "reviewHelp": "Mit **Termin veröffentlichen** wird der Beitrag im Terminkanal gepostet."
   },
   "date": {
@@ -92,6 +98,7 @@
     "confirmed": "{count} zugesagt",
     "starts": "Beginn",
     "artwork": "Spielgrafik zu {title}",
+    "fallbackArtwork": "Kalender mit Häkchen",
     "hostedBy": "Organisiert von <@{id}>",
     "more": "+{count} weitere",
     "groups": {
