@@ -1,10 +1,10 @@
-# Ready Check
+# ReadyCheck
 
-Ready Check schedules game sessions and community events on Discord. Each server has its own session channel, language, and time zone. Members can respond with **Going**, **Running late**, **Maybe**, or **Leave**.
+ReadyCheck schedules game sessions and community events on Discord. Each server has its own session channel, language, and time zone. Members can respond with **Going**, **Running late**, **Maybe**, or **Leave**.
 
 ## Install the hosted bot
 
-1. [Add Ready Check to your server](https://discord.com/oauth2/authorize?client_id=1583772159757516892). You need **Manage Server** to add and configure it.
+1. [Add ReadyCheck to your server](https://discord.com/oauth2/authorize?client_id=1583772159757516892). You need **Manage Server** to add and configure it.
 2. Run `/setup` and choose a text channel. Optionally select a language and an IANA time zone. New servers default to English and UTC. In private channels, grant the bot **View Channel**, **Send Messages**, and **Embed Links**.
 3. Use `/create` to start scheduling. The bot shows the server and target channel in the setup and preview.
 
@@ -31,7 +31,7 @@ docker compose -f compose.self-host.yaml logs -f bot
 
 Use your own Discord application for each installation. The bot connects to Discord over an outbound connection, so the Compose file exposes no ports. To update, run `pull` and `up -d` again. If you pinned a version, change `READY_CHECK_VERSION` in `.env` first. Keep the named `bot-data` volume to retain sessions and responses.
 
-To store SQLite in a directory on the host, replace `bot-data:/app/data` in the service's volume list with `./data:/app/data`. On startup, the image grants its `node` user access to the data directory and any existing SQLite files when needed, then runs the bot as `node`. Use a writable directory dedicated to Ready Check.
+To store SQLite in a directory on the host, replace `bot-data:/app/data` in the service's volume list with `./data:/app/data`. On startup, the image grants its `node` user access to the data directory and any existing SQLite files when needed, then runs the bot as `node`. Use a writable directory dedicated to ReadyCheck.
 
 On the first upgrade from the single-server version, keep `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` in `.env` so the bot can assign existing sessions and import the server settings. After startup, manage the settings with `/setup`.
 
@@ -41,18 +41,18 @@ From the project directory, run `docker compose up -d --build`. Use `docker comp
 
 After the `Ready as` message, use `/setup` on your server and then `/create` to schedule a session.
 
-If Discord reports **Missing Access** (`50001`), verify the text channel selected with `/setup`. Open that channel's **Edit Channel → Permissions**, add the Ready Check bot or its role, and allow **View Channel**, **Send Messages**, and **Embed Links**. Permission changes take effect without restarting the bot.
+If Discord reports **Missing Access** (`50001`), verify the text channel selected with `/setup`. Open that channel's **Edit Channel → Permissions**, add the ReadyCheck bot or its role, and allow **View Channel**, **Send Messages**, and **Embed Links**. Permission changes take effect without restarting the bot.
 
 ## Schedule a session
 
 1. Run `/create` on the configured server. Continue in the bot's direct message. If Discord blocks direct messages, the setup opens in a private response in the channel where you ran the command.
-2. Choose **Search games** to use a SteamGridDB game as the title, or **Enter custom title** for a session without a linked game. A single search result is selected automatically. If there are multiple results, choose a game from the menu. Use **More results** if there are more than 25. Without SteamGridDB, you can also type a title directly in the DM. Then reply with `0` for unlimited participants or a whole number of at least `2` for a limit. In the private server response, use **Set participant limit**.
+2. Choose **Search games** to use a SteamGridDB game as the title, or **Enter custom title** for a session without a linked game. In DMs, reply to the bot with the game name or title. In the private server response, fill in the form. A single search result is selected automatically. If there are multiple results, choose a game from the menu. Use **More results** if there are more than 25. Without SteamGridDB, you can also type a title directly in the DM. Then reply with `0` for unlimited participants or a whole number of at least `2` for a limit. In the private server response, use **Set participant limit**.
 3. Enter the start when prompted in the DM, or use **Set time** in the private server response. Try `tomorrow 20:00`, `Friday at 8pm`, or `YYYY-MM-DD HH:mm`. The input uses the server's configured time zone. Discord displays posted times in each viewer's local time zone.
 4. Review the preview and click **Publish session**. The organizer is added as **Going** and takes one spot. Drafts expire after 15 minutes or when the bot restarts.
 
 In DMs, each step gets its own card. Completed cards show the accepted answer. Use **Back** to revise the previous step.
 
-Custom-title sessions show a calendar illustration in the preview. To show it on published sessions, grant Ready Check **Attach Files** in the session channel.
+Custom-title sessions show a calendar illustration in the preview. To show it on published sessions, grant ReadyCheck **Attach Files** in the session channel.
 
 Use `/setup` to switch the server's bot messages and date input between English and German. German mode also accepts English date phrases.
 

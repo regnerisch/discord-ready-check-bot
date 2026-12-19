@@ -104,11 +104,11 @@ test('setup checks permissions and isolates the settings and publication channel
   assert.match(await slash('200', 'setup', { channelId: '211' }), /text channel on this server/);
   assert.match(await slash('200', 'setup', { channelId: '201', timezone: 'unknown' }), /IANA time zone/);
 
-  assert.match(await slash('200', 'setup', { channelId: '201' }), /Ready Check is set up/);
+  assert.match(await slash('200', 'setup', { channelId: '201' }), /ReadyCheck is set up/);
   assert.match(await slash('210', 'setup', { channelId: '212' }), /can’t post/);
   assert.match(await slash('210', 'setup', { channelId: '213' }), /can’t post/);
   assert.equal(sessions.guildSettings('210'), undefined);
-  assert.match(await slash('210', 'setup', { channelId: '211', language: 'de', timezone: 'Europe/Berlin' }), /Ready Check ist eingerichtet/);
+  assert.match(await slash('210', 'setup', { channelId: '211', language: 'de', timezone: 'Europe/Berlin' }), /ReadyCheck ist eingerichtet/);
   const first = sessions.guildSettings('200');
   const second = sessions.guildSettings('210');
   assert.deepEqual(first, { guildId: '200', channelId: '201', locale: 'en', timeZone: 'UTC' });

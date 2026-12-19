@@ -3,17 +3,17 @@
     "commandDescription": "Starte die geführte Erstellung eines Termins",
     "wrongChannel": "Der konfigurierte Terminkanal muss ein Textkanal auf diesem Server sein.",
     "setup": {
-      "description": "Ready Check für diesen Server einrichten",
+      "description": "ReadyCheck für diesen Server einrichten",
       "channel": "Textkanal für veröffentlichte Termine",
       "language": "Sprache für Bot-Nachrichten und Datumseingaben",
       "timeZone": "IANA-Zeitzone wie UTC oder Europe/Berlin",
-      "required": "Ready Check muss noch eingerichtet werden. Bitte jemanden mit der Berechtigung „Server verwalten“, `/setup` auszuführen.",
+      "required": "ReadyCheck muss noch eingerichtet werden. Bitte jemanden mit der Berechtigung „Server verwalten“, `/setup` auszuführen.",
       "forbidden": "Für `/setup` brauchst du die Berechtigung „Server verwalten“.",
       "invalidTimeZone": "Gib eine IANA-Zeitzone wie `UTC` oder `Europe/Berlin` ein.",
-      "saved": "Ready Check ist eingerichtet. Termine erscheinen in <#{channelId}>. Die Zeitzone ist **{timeZone}**. Mit `/create` erstellst du einen Termin."
+      "saved": "ReadyCheck ist eingerichtet. Termine erscheinen in <#{channelId}>. Die Zeitzone ist **{timeZone}**. Mit `/create` erstellst du einen Termin."
     },
     "posted": "Termin veröffentlicht. {url}",
-    "channelAccess": "Ich kann in <#{channelId}> nichts veröffentlichen. Bitte gib Ready Check im Terminkanal die Berechtigungen „Kanal ansehen“, „Nachrichten senden“ und „Links einbetten“.",
+    "channelAccess": "Ich kann in <#{channelId}> nichts veröffentlichen. Bitte gib ReadyCheck im Terminkanal die Berechtigungen „Kanal ansehen“, „Nachrichten senden“ und „Links einbetten“.",
     "missingChannel": "Ich finde den Terminkanal nicht. Bitte lass DISCORD_CHANNEL_ID von jemandem aus der Serververwaltung prüfen.",
     "attendance": {
       "missing": "Dieser Termin wurde nicht gefunden.",
@@ -24,7 +24,7 @@
   },
   "wizard": {
     "setupBusy": "Deine aktuelle Eingabe wird noch verarbeitet. Versuche es gleich noch einmal.",
-    "continueInDm": "Mach in [deiner Direktnachricht von Ready Check]({url}) weiter.",
+    "continueInDm": "Mach in [deiner Direktnachricht von ReadyCheck]({url}) weiter.",
     "target": "Der Termin erscheint in <#{channelId}> auf **{guildName}**.",
     "expired": "Diese Erstellung ist abgelaufen. Starte auf dem Server erneut mit `/create`.",
     "wait": "Warte bitte, bis der aktuelle Schritt abgeschlossen ist.",

@@ -15,7 +15,7 @@ grant_access() {
   path=$1
   mode=$2
   if ! chown --no-dereference node:node -- "$path" || ! as_node chmod "$mode" -- "$path"; then
-    printf 'Ready Check could not prepare SQLite storage at %s for the node user. Check that the mount allows writes and ownership changes.\n' "$path" >&2
+    printf 'ReadyCheck could not prepare SQLite storage at %s for the node user. Check that the mount allows writes and ownership changes.\n' "$path" >&2
     exit 1
   fi
 }

@@ -18,6 +18,7 @@ type WizardInteraction = ButtonInteraction | StringSelectMenuInteraction | Modal
 type SelectedGame = { id: number | null; name: string; heroUrl: string | null };
 type DraftStep =
   | { kind: 'source' }
+  | { kind: 'title' }
   | { kind: 'game'; results: Game[]; page: number }
   | { kind: 'limit'; game: SelectedGame }
   | { kind: 'time'; game: SelectedGame; limit: number | null }
@@ -111,6 +112,7 @@ export class SessionWizard {
       let answer = input;
       switch (step.kind) {
         case 'source':
+        case 'title':
           notice = this.setCustomTitle(draft, input);
           break;
         case 'game': {
@@ -180,11 +182,17 @@ export class SessionWizard {
     interaction: WizardInteraction, action: string, draft: WizardDraft, step: Extract<DraftStep, { kind: 'source' | 'game' }>,
   ) {
     const copy = draft.copy.wizard;
-    if (step.kind === 'source' && interaction.isButton() && action === 'custom-title') {
+    if (draft.dm && step.kind === 'source' && interaction.isButton()
+      && (action === 'custom-title' || (action === 'search' && this.games))) {
+      await interaction.deferUpdate();
+      const previous = snapshot(draft);
+      draft.step = action === 'search' ? { kind: 'game', results: [], page: 0 } : { kind: 'title' };
+      await this.advance(draft, previous, this.sender(draft, interaction));
+    } else if (!draft.dm && step.kind === 'source' && interaction.isButton() && action === 'custom-title') {
       await interaction.showModal(modal(draft, 'session-title', copy.enterTitle, [
         field('title', copy.titleLabel, copy.titleExample, 100),
       ]));
-    } else if (step.kind === 'source' && interaction.isModalSubmit() && action === 'session-title') {
+    } else if (!draft.dm && step.kind === 'source' && interaction.isModalSubmit() && action === 'session-title') {
       await interaction.deferUpdate();
       const previous = snapshot(draft);
       const title = interaction.fields.getTextInputValue('title').trim();
@@ -199,11 +207,11 @@ export class SessionWizard {
       const nextStep = { ...step, page };
       await interaction.update(this.render({ ...draft, step: nextStep }));
       draft.step = nextStep;
-    } else if (this.games && interaction.isButton() && action === 'search') {
+    } else if (!draft.dm && this.games && interaction.isButton() && action === 'search') {
       await interaction.showModal(modal(draft, 'game-query', copy.gameModal, [
         field('query', copy.gameName, copy.gameExample, 100),
       ]));
-    } else if (this.games && interaction.isModalSubmit() && action === 'game-query') {
+    } else if (!draft.dm && this.games && interaction.isModalSubmit() && action === 'game-query') {
       await interaction.deferUpdate();
       const previous = snapshot(draft);
       const { gameName, notice } = await this.submitGameName(draft, interaction.fields.getTextInputValue('query').trim());
@@ -398,12 +406,12 @@ export class SessionWizard {
         if (start > 0) controls.addComponents(button(draft, 'previous-games', copy.previousGames, ButtonStyle.Secondary));
         if (start + gamesPerPage < step.results.length) controls.addComponents(button(draft, 'next-games', copy.nextGames, ButtonStyle.Secondary));
       }
-      controls.addComponents(button(draft, 'search', copy.searchGames));
+      if (!draft.dm) controls.addComponents(button(draft, 'search', copy.searchGames));
     } else if (step.kind === 'limit') {
       if (!draft.dm) controls.addComponents(button(draft, 'limit', copy.setLimit));
     } else if (step.kind === 'time') {
       if (!draft.dm) controls.addComponents(button(draft, 'time', copy.setTime));
-    } else {
+    } else if (step.kind === 'review') {
       controls.addComponents(
         button(draft, 'publish', copy.publish, ButtonStyle.Success),
         button(draft, 'time', copy.editTime, ButtonStyle.Secondary),
@@ -433,6 +441,8 @@ export class SessionWizard {
       case 'source':
         if (this.games) return { title: copy.chooseSource };
         return { title: copy.enterTitle, help: dm ? copy.titleReply : undefined };
+      case 'title':
+        return { title: copy.enterTitle, help: copy.titleReply };
       case 'game':
         return step.results.length
           ? { title: copy.resultsTitle, help: copy.resultsHelp[input] }

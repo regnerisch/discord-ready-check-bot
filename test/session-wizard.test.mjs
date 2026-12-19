@@ -63,6 +63,7 @@ async function typed(wizard, text, nextId, channelType = ChannelType.DM, edits) 
 test('plain DM answers advance the setup and publish only after confirmation', async () => {
   const attempts = [];
   const edits = new Map();
+  const searches = [];
   const heroUrl = 'https://cdn2.steamgriddb.com/hero/portal.png';
   const wizard = new SessionWizard(async (draft) => {
     attempts.push(draft);
@@ -71,7 +72,7 @@ test('plain DM answers advance the setup and publish only after confirmation', a
       : { published: true, content: 'Session posted.' };
   }, {
     async search(term) {
-      assert.equal(term, 'Portal');
+      searches.push(term);
       return [{ id: 20, name: 'Portal' }, { id: 25, name: 'Portal 2' }];
     },
     async hero(id) {
@@ -90,10 +91,14 @@ test('plain DM answers advance the setup and publish only after confirmation', a
   assert.match(content(dm), /Search for a game or enter a custom title/);
   assert.equal(await typed(wizard, 'Portal', 'public', ChannelType.GuildText), undefined);
   assert.match((await typed(wizard, 'Portal', 'unprompted', ChannelType.DM, edits)).content, /Use \*\*Search games\*\*/);
-  const search = await action(wizard, dm, ':search', 'button');
-  const found = await action(wizard, search.custom_id, null, 'modal', { query: 'Portal' }, 'setup', 'results', edits);
+  const search = await action(wizard, dm, ':search', 'button', null, 'setup', 'search', edits);
+  assert.match(content(search), /Type its name here/);
+  assert.equal(component(search, ':search'), undefined);
+  assert.deepEqual(searches, []);
+  const found = await typed(wizard, 'Portal', 'results', ChannelType.DM, edits);
+  assert.deepEqual(searches, ['Portal']);
   assert.match(content(found), /Choose a game from the search results/);
-  assert.match(content(edits.get('setup')), /\*\*Current:\*\* Portal/);
+  assert.match(content(edits.get('search')), /\*\*Current:\*\* Portal/);
   assert.equal(edits.get('setup').components.length, 1);
   assert.deepEqual(component(found, ':game').options.map(({ label, value }) => ({ label, value })), [
     { label: 'Portal', value: '20' },
@@ -170,8 +175,8 @@ test('the number of SteamGridDB results determines whether a choice is needed', 
     editReply() {},
   }, target);
 
-  const search = await action(wizard, initial, ':search', 'button');
-  const missing = await action(wizard, search.custom_id, null, 'modal', { query: 'No match' }, 'setup', 'missing', edits);
+  await action(wizard, initial, ':search', 'button');
+  const missing = await typed(wizard, 'No match', 'missing', ChannelType.DM, edits);
   assert.match(content(missing), /No games found/);
   assert.equal(component(missing, ':game'), undefined);
 
@@ -205,8 +210,8 @@ test('search results beyond the Discord dropdown limit remain selectable', async
   let initial;
   await wizard.start({ user: { ...user, async send(message) { initial = message; return prompt('setup'); } }, deferReply() {}, editReply() {} }, target);
 
-  const search = await action(wizard, initial, ':search', 'button');
-  const firstPage = await action(wizard, search.custom_id, null, 'modal', { query: 'Game' }, 'setup', 'results');
+  await action(wizard, initial, ':search', 'button');
+  const firstPage = await typed(wizard, 'Game', 'results');
   assert.equal(component(firstPage, ':game').options.length, 25);
   const lastPage = await action(wizard, firstPage, ':next-games', 'button', null, 'results');
   assert.deepEqual(component(lastPage, ':game').options.map(({ label }) => label), ['Game 26', 'Game 27']);
@@ -252,13 +257,20 @@ test('a custom title can be published without a game lookup and previews the fal
 
       const gameName = 'Friday Co-op';
       let limit;
-      if (dm && !gamesEnabled) {
+      if (dm) {
+        if (gamesEnabled) {
+          const title = await action(wizard, initial, ':custom-title', 'button', null, 'setup', 'title');
+          assert.match(content(title), /Reply with the title/);
+          const source = await action(wizard, title, ':back', 'button', null, 'title', 'source');
+          assert.ok(component(source, ':search'));
+          await action(wizard, source, ':custom-title', 'button', null, 'source', 'title-again');
+        }
         limit = await typed(wizard, gameName, 'limit');
       } else {
         const nameForm = await action(wizard, initial, ':custom-title', 'button');
         const empty = await action(wizard, nameForm.custom_id, null, 'modal', { title: '  ' });
         assert.match(content(empty), /Enter a session title\./);
-        limit = await action(wizard, nameForm.custom_id, null, 'modal', { title: gameName }, dm ? 'next' : 'setup', 'limit');
+        limit = await action(wizard, nameForm.custom_id, null, 'modal', { title: gameName });
       }
       assert.match(content(limit), /Session: \*\*Friday Co-op\*\*/);
       let review;
