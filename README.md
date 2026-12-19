@@ -21,7 +21,7 @@ Keep `.env` local. It contains the bot token and API key and is excluded from Gi
 
 ## Run a published image
 
-Put `compose.self-host.yaml` alongside your `.env`. Compose defaults to `ghcr.io/regnerisch/discord-ready-check-bot:latest`. Set `READY_CHECK_VERSION` to a published tag such as `v0.2.0` to pin a specific version. Then run:
+Put `compose.self-host.yaml` alongside your `.env`. Compose defaults to `ghcr.io/regnerisch/discord-ready-check-bot:latest`. Set `READY_CHECK_VERSION` to a published tag such as `v0.2.1` to pin a specific version. Then run:
 
 ```sh
 docker compose -f compose.self-host.yaml pull
@@ -30,6 +30,8 @@ docker compose -f compose.self-host.yaml logs -f bot
 ```
 
 Use your own Discord application for each installation. The bot connects to Discord over an outbound connection, so the Compose file exposes no ports. To update, run `pull` and `up -d` again. If you pinned a version, change `READY_CHECK_VERSION` in `.env` first. Keep the named `bot-data` volume to retain sessions and responses.
+
+To store SQLite in a directory on the host, replace `bot-data:/app/data` in the service's volume list with `./data:/app/data`. On startup, the image grants its `node` user access to the data directory and any existing SQLite files when needed, then runs the bot as `node`. Use a writable directory dedicated to Ready Check.
 
 On the first upgrade from the single-server version, keep `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` in `.env` so the bot can assign existing sessions and import the server settings. After startup, manage the settings with `/setup`.
 
@@ -67,8 +69,8 @@ The `bot-data` Docker volume stores sessions and responses. Recreating the conta
 Push a version tag from a commit containing the workflow. GitHub Actions runs the tests and publishes a multi-platform image for `linux/amd64` and `linux/arm64` to `ghcr.io/regnerisch/discord-ready-check-bot` with both the version tag and `latest`.
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
 After the first successful push, open the package on GitHub and set its visibility to **Public** to allow anonymous pulls. Share the version tag, `compose.self-host.yaml`, and `.env.example` with self-hosters.
