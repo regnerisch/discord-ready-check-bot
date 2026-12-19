@@ -92,6 +92,7 @@
     "past": "Start must be in the future."
   },
   "card": {
+    "closed": "Session started · Attendance closed",
     "unlimited": "Unlimited spots",
     "full": "**Full**",
     "open": "{count, plural, one {# spot open} other {# spots open}}",

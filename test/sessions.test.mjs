@@ -103,13 +103,18 @@ test('preserves unlimited sessions, attendance, and button IDs across a restart'
   for (const userId of ['100000000000000002', '100000000000000003', '100000000000000004']) {
     assert.deepEqual(first.changeAttendance(session.id, target, userId, 'going', now), { session });
   }
+  first.trackSessionPost(session.id, '100000000000000007', false);
   first.close();
 
   const reopened = new Sessions(path);
   t.after(() => reopened.close());
   const storedSession = reopened.get(session.id, target);
   assert.deepEqual(storedSession, session);
-  const payload = sessionMessage(storedSession, reopened.attendance(session.id));
+  assert.deepEqual(reopened.dueSessionClosures(now), []);
+  assert.deepEqual(reopened.dueSessionClosures(session.startsAt), [
+    { ...session, messageId: '100000000000000007', showFallback: false },
+  ]);
+  const payload = sessionMessage(storedSession, reopened.attendance(session.id), 'en', false, now);
   const { components } = payload.components[0].toJSON();
   assert.equal(payload.flags, MessageFlags.IsComponentsV2);
   assert.equal(components[0].items[0].media.url, heroUrl);
@@ -118,6 +123,7 @@ test('preserves unlimited sessions, attendance, and button IDs across a restart'
   assert.ok(text.some((content) => content.includes('**4 confirmed** · Unlimited spots')));
   assert.ok(text.some((content) => content.includes(`**Starts** <t:${session.startsAt / 1000}:F> · <t:${session.startsAt / 1000}:R>`)));
   assert.ok(text.some((content) => content.startsWith('**✅ Going (4)**')));
+  assert.ok(components.at(-1).components.every(({ disabled }) => !disabled));
   assert.deepEqual(components.at(-1).components.map(({ custom_id }) => custom_id), [
     `session:${session.id}:going`, `session:${session.id}:late`, `session:${session.id}:maybe`, `session:${session.id}:leave`,
   ]);
@@ -157,7 +163,7 @@ test('older sessions keep their attendance when migrated to a configured server'
   assert.deepEqual(stored, session);
   const attendees = migrated.attendance(session.id);
   assert.deepEqual(attendees, [{ userId: '100000000000000002', status: 'going' }]);
-  const card = sessionMessage(stored, attendees).components[0].toJSON();
+  const card = sessionMessage(stored, attendees, 'en', false, now).components[0].toJSON();
   assert.equal(card.components[0].type, ComponentType.TextDisplay);
   assert.ok(card.components.some(({ content }) => content?.includes('**1 / 2 confirmed** · 1 spot open')));
   assert.ok(card.components.every(({ content }) => !content?.includes('**Ends**')));
@@ -173,7 +179,7 @@ test('older sessions keep their attendance when migrated to a configured server'
 test('German session cards translate the roster and buttons without changing their IDs', () => {
   const session = { ...sessionDraft, id: 42, heroUrl: 'https://cdn2.steamgriddb.com/hero/portal.png' };
   const people = [{ userId: session.organizerId, status: 'going' }];
-  const card = sessionMessage(session, people, 'de').components[0].toJSON();
+  const card = sessionMessage(session, people, 'de', false, now).components[0].toJSON();
   assert.equal(card.components[0].items[0].description, 'Spielgrafik zu Portal 2');
   assert.match(card.components[1].content, /Organisiert von/);
   assert.ok(card.components.some(({ content }) => content?.includes('**1 / 2 zugesagt** · 1 freier Platz')));

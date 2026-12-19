@@ -16,6 +16,7 @@ export type SessionDraft = {
 };
 
 export type Session = SessionDraft & SessionTarget & { id: number };
+export type SessionPost = Session & { messageId: string; showFallback: boolean };
 export type AttendanceStatus = 'going' | 'late' | 'maybe';
 export type AttendanceAction = AttendanceStatus | 'leave';
 export type Attendance = { userId: string; status: AttendanceStatus };
@@ -59,6 +60,12 @@ export class Sessions {
           userId TEXT NOT NULL,
           status TEXT NOT NULL CHECK (status IN ('going', 'late', 'maybe')),
           PRIMARY KEY (sessionId, userId)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS pending_session_closures (
+          sessionId INTEGER PRIMARY KEY REFERENCES sessions(id),
+          messageId TEXT NOT NULL,
+          showFallback INTEGER NOT NULL CHECK (showFallback IN (0, 1))
         ) STRICT;
       `);
       const columns = this.db.prepare('PRAGMA table_info(sessions)').all();
@@ -120,6 +127,36 @@ export class Sessions {
       SELECT userId, status FROM attendance WHERE sessionId = ? ORDER BY userId
     `).all(id) as Attendance[];
     return attendance.map((response) => ({ ...response }));
+  }
+
+  trackSessionPost(sessionId: number, messageId: string, showFallback: boolean): boolean {
+    const result = this.db.prepare(`
+      INSERT INTO pending_session_closures (sessionId, messageId, showFallback) VALUES (?, ?, ?)
+      ON CONFLICT (sessionId) DO NOTHING
+    `).run(sessionId, messageId, Number(showFallback));
+    return result.changes > 0;
+  }
+
+  nextSessionClosure(): number | null {
+    const next = this.db.prepare(`
+      SELECT MIN(sessions.startsAt) AS startsAt FROM pending_session_closures
+      JOIN sessions ON sessions.id = pending_session_closures.sessionId
+    `).get() as { startsAt: number | null };
+    return next.startsAt;
+  }
+
+  dueSessionClosures(now: number): SessionPost[] {
+    const posts = this.db.prepare(`
+      SELECT id, guildId, channelId, NULLIF(gameId, '') AS gameId, gameName, heroUrl, organizerId,
+             startsAt, playerLimit, messageId, showFallback
+      FROM pending_session_closures JOIN sessions ON sessions.id = pending_session_closures.sessionId
+      WHERE startsAt <= ? ORDER BY startsAt
+    `).all(now) as (Omit<SessionPost, 'showFallback'> & { showFallback: number })[];
+    return posts.map((post) => ({ ...post, showFallback: Boolean(post.showFallback) }));
+  }
+
+  finishSessionClosure(sessionId: number): void {
+    this.db.prepare('DELETE FROM pending_session_closures WHERE sessionId = ?').run(sessionId);
   }
 
   changeAttendance(id: number, target: SessionTarget, userId: string, action: AttendanceAction, now: number) {

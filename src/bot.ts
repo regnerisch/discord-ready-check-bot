@@ -21,6 +21,7 @@ const setupCommandName = 'setup';
 const oldGuildCommands = [commandName, 'ready-up', 'start', 'game-session'];
 const attendanceButton = /^session:(\d+):(going|late|maybe|leave)$/;
 const channelPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
+const closureRetryDelay = 30_000;
 
 function commands() {
   const en = getLocale(defaultLocale).messages.bot;
@@ -59,6 +60,8 @@ export function logError(context: string, error: unknown) {
 export class Bot {
   private readonly updates = new Map<number, Promise<void>>();
   private readonly wizard: SessionWizard;
+  private closureTimer?: NodeJS.Timeout;
+  private closingSessions = false;
 
   constructor(
     private readonly client: Client,
@@ -79,6 +82,7 @@ export class Bot {
 
     this.client.once(Events.ClientReady, (readyClient) => {
       console.log(`Ready as ${readyClient.user.tag}.`);
+      this.scheduleSessionClosures();
     });
 
     await this.registerCommands();
@@ -192,6 +196,7 @@ export class Bot {
         ...sessionMessage(session, this.sessions.attendance(session.id), locale, attachArtwork),
         files: attachArtwork ? [fallbackArtworkFile] : [],
       });
+      if (this.sessions.trackSessionPost(session.id, message.id, Boolean(attachArtwork))) this.scheduleSessionClosures();
       return { published: true, content: formatMessage(locale, copy.bot.posted, { url: message.url }) };
     } catch (error) {
       if (!(error instanceof DiscordAPIError)) throw error;
@@ -213,25 +218,71 @@ export class Bot {
     }
   }
 
+  private scheduleSessionClosures(retryDelay = 0): void {
+    if (this.closingSessions) return;
+    clearTimeout(this.closureTimer);
+    const next = this.sessions.nextSessionClosure();
+    if (next === null) return;
+
+    const delay = Math.min(2_147_483_647, Math.max(retryDelay, next - Date.now()));
+    this.closureTimer = setTimeout(() => {
+      void this.closeStartedSessions().catch((error: unknown) => logError('Session closure processing failed.', error));
+    }, delay).unref();
+  }
+
+  private async closeStartedSessions(): Promise<void> {
+    this.closingSessions = true;
+    let retryDelay = closureRetryDelay;
+    try {
+      const results = await Promise.allSettled(this.sessions.dueSessionClosures(Date.now()).map((post) =>
+        this.updateSessionMessage(post.id, async () => {
+          try {
+            const channel = await this.client.channels.fetch(post.channelId);
+            if (channel?.type === ChannelType.GuildText && channel.guildId === post.guildId) {
+              const locale = this.sessions.guildSettings(post.guildId)?.locale ?? defaultLocale;
+              const message = sessionMessage(post, this.sessions.attendance(post.id), locale, post.showFallback);
+              await channel.messages.edit(post.messageId, message);
+            }
+          } catch (error) {
+            if (!(error instanceof DiscordAPIError) ||
+              (error.code !== RESTJSONErrorCodes.UnknownMessage && error.code !== RESTJSONErrorCodes.UnknownChannel)) throw error;
+          }
+          this.sessions.finishSessionClosure(post.id);
+        }),
+      ));
+      retryDelay = 0;
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          logError('Session closure update failed.', result.reason);
+          retryDelay = closureRetryDelay;
+        }
+      }
+    } finally {
+      this.closingSessions = false;
+      this.scheduleSessionClosures(retryDelay);
+    }
+  }
+
   private async changeAttendance(interaction: ButtonInteraction, id: number, target: SessionTarget, action: AttendanceAction, locale: Locale): Promise<void> {
     await interaction.deferUpdate();
 
-    // Serialize writes to the Discord message so a slower edit cannot restore an old roster.
-    const previous = this.updates.get(id) ?? Promise.resolve();
-    const update = previous.catch(() => undefined).then(async () => {
+    await this.updateSessionMessage(id, async () => {
       const copy = getLocale(locale).messages.bot;
-      const result = this.sessions.changeAttendance(id, target, interaction.user.id, action, Date.now());
+      const now = Date.now();
+      const result = this.sessions.changeAttendance(id, target, interaction.user.id, action, now);
       if (typeof result === 'string') {
         await interaction.followUp({ content: copy.attendance[result], flags: MessageFlags.Ephemeral, allowedMentions: noMentions });
-        return;
+        if (result !== 'closed') return;
       }
 
+      const session = result === 'closed' ? this.sessions.get(id, target) : result.session;
+      if (!session) return;
       try {
         const people = this.sessions.attendance(id);
         const attachments = interaction.message.attachments;
         const showFallback = attachments.some(({ name }) => name === fallbackArtworkFile.name);
         const message = {
-          ...sessionMessage(result.session, people, locale, showFallback),
+          ...sessionMessage(session, people, locale, showFallback, now),
           attachments: showFallback ? attachments.map(({ id }) => ({ id })) : undefined,
         };
         if (interaction.message.flags.has(MessageFlags.IsComponentsV2)) {
@@ -239,15 +290,24 @@ export class Bot {
         } else {
           await interaction.message.edit({ ...message, content: null, embeds: [] });
         }
+        if (result === 'closed') {
+          this.sessions.finishSessionClosure(id);
+        } else if (this.sessions.trackSessionPost(id, interaction.message.id, showFallback)) {
+          this.scheduleSessionClosures();
+        }
       } catch (error) {
         logError('Session message update failed.', error);
-        await interaction.followUp({
-          content: copy.refreshFailed,
-          flags: MessageFlags.Ephemeral,
-        });
+        if (result !== 'closed') {
+          await interaction.followUp({ content: copy.refreshFailed, flags: MessageFlags.Ephemeral });
+        }
       }
     });
+  }
 
+  private async updateSessionMessage(id: number, apply: () => Promise<void>): Promise<void> {
+    // Serialize roster edits and closure edits for the same post.
+    const previous = this.updates.get(id) ?? Promise.resolve();
+    const update = previous.catch(() => undefined).then(apply);
     this.updates.set(id, update);
     try {
       await update;

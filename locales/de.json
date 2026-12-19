@@ -92,6 +92,7 @@
     "past": "Die Startzeit muss in der Zukunft liegen."
   },
   "card": {
+    "closed": "Termin gestartet · Anmeldung geschlossen",
     "unlimited": "Unbegrenzt viele Plätze",
     "full": "**Voll**",
     "open": "{count, plural, one {# freier Platz} other {# freie Plätze}}",

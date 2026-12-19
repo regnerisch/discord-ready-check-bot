@@ -31,7 +31,7 @@ function roster(members: Attendance[], locale: Locale): string {
   return lines.join('\n');
 }
 
-export function sessionCard(session: SessionDraft, people: Attendance[], locale: Locale = defaultLocale, showFallback = false) {
+export function sessionCard(session: SessionDraft, people: Attendance[], locale: Locale = defaultLocale, showFallback = false, closed = false) {
   const copy = getLocale(locale).messages.card;
   const occupied = people.filter((person) => person.status !== 'maybe').length;
   const open = session.playerLimit === null ? null : session.playerLimit - occupied;
@@ -41,7 +41,10 @@ export function sessionCard(session: SessionDraft, people: Attendance[], locale:
   const schedule = `**${copy.starts}** <t:${start}:F> · <t:${start}:R>`;
 
   const title = session.gameName.replace(/\s+/g, ' ').trim().slice(0, 256).toWellFormed();
-  const card = new ContainerBuilder().setAccentColor(0x5865f2);
+  const card = new ContainerBuilder().setAccentColor(closed ? 0x80848e : 0x5865f2);
+  const host = formatMessage(locale, copy.hostedBy, { id: session.organizerId });
+  const heading = `# ${escapeMarkdown(title)}\n${closed ? `**🔒 ${copy.closed}**\n` : ''}${host}`;
+  const attendance = `**${formatMessage(locale, copy.confirmed, { count: confirmed })}**`;
   const artwork = session.heroUrl ?? (showFallback ? `attachment://${fallbackArtworkFile.name}` : null);
   if (artwork) {
     card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
@@ -50,9 +53,9 @@ export function sessionCard(session: SessionDraft, people: Attendance[], locale:
     ));
   }
   return card
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${escapeMarkdown(title)}\n${formatMessage(locale, copy.hostedBy, { id: session.organizerId })}`))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(heading))
     .addSeparatorComponents(new SeparatorBuilder())
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${schedule}\n**${formatMessage(locale, copy.confirmed, { count: confirmed })}** · ${availability}`))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${schedule}\n${closed ? attendance : `${attendance} · ${availability}`}`))
     .addSeparatorComponents(new SeparatorBuilder())
     .addTextDisplayComponents(...attendanceGroups.map(({ status, emoji }) => {
       const members = people.filter((person) => person.status === status);
@@ -60,17 +63,18 @@ export function sessionCard(session: SessionDraft, people: Attendance[], locale:
     }));
 }
 
-export function sessionMessage(session: Session, people: Attendance[], locale: Locale = defaultLocale, showFallback = false) {
+export function sessionMessage(session: Session, people: Attendance[], locale: Locale = defaultLocale, showFallback = false, now = Date.now()) {
   const copy = getLocale(locale).messages.card;
+  const closed = session.startsAt <= now;
   const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...attendanceGroups.map(({ status, style, emoji }) => new ButtonBuilder()
-      .setCustomId(`session:${session.id}:${status}`).setLabel(copy.groups[status].button).setStyle(style).setEmoji(emoji)),
-    new ButtonBuilder().setCustomId(`session:${session.id}:leave`).setLabel(copy.leave).setStyle(ButtonStyle.Danger),
+      .setCustomId(`session:${session.id}:${status}`).setLabel(copy.groups[status].button).setStyle(style).setEmoji(emoji).setDisabled(closed)),
+    new ButtonBuilder().setCustomId(`session:${session.id}:leave`).setLabel(copy.leave).setStyle(ButtonStyle.Danger).setDisabled(closed),
   );
 
   return {
     flags: MessageFlags.IsComponentsV2 as const,
-    components: [sessionCard(session, people, locale, showFallback).addActionRowComponents(buttons)],
+    components: [sessionCard(session, people, locale, showFallback, closed).addActionRowComponents(buttons)],
     allowedMentions: noMentions,
   };
 }
