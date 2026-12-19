@@ -7,17 +7,17 @@ import type {
   ButtonInteraction, ChatInputCommandInteraction, Message, ModalMessageModalSubmitInteraction, StringSelectMenuInteraction,
 } from 'discord.js';
 import { DateTime } from 'luxon';
-import { formatMessage, getLocale } from './i18n.js';
+import { defaultLocale, formatMessage, getLocale } from './i18n.js';
 import type { Locale, Messages } from './i18n.js';
 import { noMentions, sessionCard } from './session-message.js';
 import { parseSessionStart } from './session-time.js';
-import type { SessionDraft } from './sessions.js';
+import type { GuildSettings, SessionDraft } from './sessions.js';
 import type { Game, SteamGridDb } from './steam-grid-db.js';
 
 type WizardInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalMessageModalSubmitInteraction;
 type SelectedGame = { id: number | null; name: string; heroUrl: string | null };
 type DraftStep =
-  | { kind: 'game'; results: Game[] }
+  | { kind: 'game'; results: Game[]; page: number }
   | { kind: 'limit'; game: SelectedGame }
   | { kind: 'time'; game: SelectedGame; limit: number | null }
   | { kind: 'review'; session: SessionDraft };
@@ -29,7 +29,10 @@ type WizardPage = {
   current?: string;
 };
 type WizardProgress = WizardPage & { history: WizardPage[] };
+type WizardTarget = GuildSettings & { guildName: string };
 type WizardDraft = WizardProgress & {
+  target: WizardTarget;
+  copy: Messages;
   id: string;
   expiry: NodeJS.Timeout;
   busy: boolean;
@@ -42,32 +45,30 @@ type PromptSender = (payload: ReturnType<typeof wizardMessage>) => Promise<Messa
 export type PublishResult = { content: string; published: boolean };
 
 const draftLifetime = 15 * 60 * 1000;
+const gamesPerPage = 25;
 
 export class SessionWizard {
   private readonly drafts = new Map<string, WizardDraft>();
-  private readonly copy: Messages;
 
   constructor(
-    private readonly dateSettings: { timeZone: string; locale: Locale },
-    private readonly publish: (draft: SessionDraft) => Promise<PublishResult>,
+    private readonly publish: (draft: SessionDraft, target: GuildSettings) => Promise<PublishResult>,
     private readonly games?: SteamGridDb,
-  ) {
-    this.copy = getLocale(dateSettings.locale).messages;
-  }
+  ) {}
 
-  async start(interaction: ChatInputCommandInteraction): Promise<void> {
+  async start(interaction: ChatInputCommandInteraction, target: WizardTarget): Promise<void> {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const userId = interaction.user.id;
     const previous = this.drafts.get(userId);
+    const copy = getLocale(target.locale).messages;
     if (previous?.busy) {
-      await interaction.editReply(this.copy.wizard.setupBusy);
+      await interaction.editReply(copy.wizard.setupBusy);
       return;
     }
     if (previous) this.finish(userId, previous.id);
 
     const draftId = randomUUID();
     const expiry = setTimeout(() => this.finish(userId, draftId), draftLifetime).unref();
-    const draft: WizardDraft = { id: draftId, step: { kind: 'game', results: [] }, expiry, busy: true, dm: true, history: [] };
+    const draft: WizardDraft = { target, copy, id: draftId, step: { kind: 'game', results: [], page: 0 }, expiry, busy: true, dm: true, history: [] };
     this.drafts.set(userId, draft);
     try {
       let dm;
@@ -81,7 +82,7 @@ export class SessionWizard {
       }
       draft.messageId = dm.id;
       draft.prompt = dm;
-      await interaction.editReply({ content: this.format(this.copy.wizard.continueInDm, { url: dm.url }), allowedMentions: noMentions });
+      await interaction.editReply({ content: this.format(draft, draft.copy.wizard.continueInDm, { url: dm.url }), allowedMentions: noMentions });
     } finally {
       draft.busy = false;
     }
@@ -92,6 +93,10 @@ export class SessionWizard {
     const draft = this.drafts.get(message.author.id);
     const input = message.content.trim();
     if (!draft?.dm || draft.busy || !input || draft.step.kind === 'review') return;
+    if (message.reference?.messageId && message.reference.messageId !== draft.messageId) {
+      await message.reply({ content: draft.copy.wizard.latest, allowedMentions: noMentions });
+      return;
+    }
 
     draft.busy = true;
     try {
@@ -119,20 +124,21 @@ export class SessionWizard {
     }
   }
 
-  async handle(interaction: WizardInteraction): Promise<void> {
-    const [, draftId, action] = interaction.customId.split(':');
+  async handle(interaction: WizardInteraction, fallbackLocale: Locale = defaultLocale): Promise<void> {
+    const [, guildId, draftId, action] = interaction.customId.split(':');
     const userId = interaction.user.id;
     const draft = this.drafts.get(userId);
-    if (!draft || draft.id !== draftId) {
-      await interaction.reply({ content: this.copy.wizard.expired, flags: MessageFlags.Ephemeral });
+    if (!draft || draft.id !== draftId || draft.target.guildId !== guildId
+      || (interaction.guildId != null && interaction.guildId !== guildId)) {
+      await interaction.reply({ content: getLocale(fallbackLocale).messages.wizard.expired, flags: MessageFlags.Ephemeral });
       return;
     }
     if (draft.busy) {
-      await interaction.reply({ content: this.copy.wizard.wait, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: draft.copy.wizard.wait, flags: MessageFlags.Ephemeral });
       return;
     }
     if (interaction.message.id !== draft.messageId) {
-      await interaction.reply({ content: this.copy.wizard.latest, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: draft.copy.wizard.latest, flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -140,7 +146,7 @@ export class SessionWizard {
     try {
       if (interaction.isButton() && action === 'cancel') {
         this.finish(userId, draft.id);
-        await interaction.update(wizardMessage(this.copy.wizard.cancelled));
+        await interaction.update(wizardMessage(draft.copy.wizard.cancelled));
         return;
       }
       if (interaction.isButton() && action === 'back' && draft.history.length) {
@@ -163,10 +169,19 @@ export class SessionWizard {
   }
 
   private async chooseGame(interaction: WizardInteraction, action: string, draft: WizardDraft, step: Extract<DraftStep, { kind: 'game' }>) {
-    if (interaction.isButton() && action === 'search') {
-      const title = this.games ? this.copy.wizard.gameModal : this.copy.wizard.enterGameName;
+    if (interaction.isButton() && (action === 'previous-games' || action === 'next-games')) {
+      const page = step.page + (action === 'previous-games' ? -1 : 1);
+      if (page < 0 || page * gamesPerPage >= step.results.length) {
+        await this.refresh(interaction, draft);
+        return;
+      }
+      const nextStep = { ...step, page };
+      await interaction.update(this.render({ ...draft, step: nextStep }));
+      draft.step = nextStep;
+    } else if (interaction.isButton() && action === 'search') {
+      const title = this.games ? draft.copy.wizard.gameModal : draft.copy.wizard.enterGameName;
       await interaction.showModal(modal(draft, 'game-query', title, [
-        field('query', this.copy.wizard.gameName, this.copy.wizard.gameExample, 100),
+        field('query', draft.copy.wizard.gameName, draft.copy.wizard.gameExample, 100),
       ]));
     } else if (interaction.isModalSubmit() && action === 'game-query') {
       await interaction.deferUpdate();
@@ -176,7 +191,7 @@ export class SessionWizard {
     } else if (interaction.isStringSelectMenu() && action === 'game') {
       const game = step.results.find(({ id }) => String(id) === interaction.values[0]);
       if (!game) {
-        await interaction.update(this.render(draft, this.copy.wizard.selectCurrent));
+        await interaction.update(this.render(draft, draft.copy.wizard.selectCurrent));
         return;
       }
       await interaction.deferUpdate();
@@ -189,8 +204,8 @@ export class SessionWizard {
   }
 
   private async submitGameName(draft: WizardDraft, query: string) {
-    if (!query) return { notice: this.copy.wizard.gameNameRequired };
-    if (query.length > 100) return { notice: this.copy.wizard.queryTooLong };
+    if (!query) return { notice: draft.copy.wizard.gameNameRequired };
+    if (query.length > 100) return { notice: draft.copy.wizard.queryTooLong };
     if (!this.games) {
       draft.step = { kind: 'limit', game: { id: null, name: query, heroUrl: null } };
       return { gameName: query };
@@ -198,18 +213,15 @@ export class SessionWizard {
 
     try {
       const results = await this.games.search(query);
-      const title = comparableTitle(query);
-      const exact = results.filter((game) => comparableTitle(game.name) === title);
-      if (exact.length === 1) {
-        await this.selectGame(draft, exact[0]);
-        return { gameName: exact[0].name };
+      if (results.length === 1) {
+        await this.selectGame(draft, results[0]);
+        return { gameName: results[0].name };
       }
 
-      const matches = exact.length ? [...exact, ...results.filter((game) => !exact.includes(game))] : results;
-      draft.step = { kind: 'game', results: matches.slice(0, 25) };
-      return { notice: results.length ? undefined : this.copy.wizard.noResults };
+      draft.step = { kind: 'game', results, page: 0 };
+      return { notice: results.length ? undefined : draft.copy.wizard.noResults };
     } catch {
-      return { notice: this.copy.wizard.searchFailed };
+      return { notice: draft.copy.wizard.searchFailed };
     }
   }
 
@@ -221,15 +233,15 @@ export class SessionWizard {
   private setLimit(draft: WizardDraft, game: SelectedGame, value: string) {
     const limit = Number(value);
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit === 1) {
-      return this.copy.wizard.limitRule;
+      return draft.copy.wizard.limitRule;
     }
     draft.step = { kind: 'time', game, limit: limit === 0 ? null : limit };
   }
 
   private async chooseLimit(interaction: WizardInteraction, action: string, draft: WizardDraft, game: SelectedGame) {
     if (!draft.dm && interaction.isButton() && action === 'limit') {
-      await interaction.showModal(modal(draft, 'player-limit', this.copy.wizard.setLimit, [
-        field('players', this.copy.wizard.limitLabel, this.copy.wizard.limitExample, 16),
+      await interaction.showModal(modal(draft, 'player-limit', draft.copy.wizard.setLimit, [
+        field('players', draft.copy.wizard.limitLabel, draft.copy.wizard.limitExample, 16),
       ]));
     } else if (!draft.dm && interaction.isModalSubmit() && action === 'player-limit') {
       await interaction.deferUpdate();
@@ -246,12 +258,12 @@ export class SessionWizard {
     interaction: WizardInteraction, action: string, draft: WizardDraft, step: SchedulingStep,
   ) {
     if (interaction.isButton() && action === 'time') {
-      const { timeZone } = this.dateSettings;
+      const { timeZone } = draft.target;
       const currentStart = step.kind === 'review'
         ? DateTime.fromMillis(step.session.startsAt, { zone: timeZone, locale: 'en-US' }).toFormat('yyyy-MM-dd HH:mm')
         : '';
-      await interaction.showModal(modal(draft, 'session-start', this.copy.wizard.setStart, [
-        field('start', this.format(this.copy.date.startLabel, { zone: timeZone }), this.copy.date.placeholder, 80, currentStart),
+      await interaction.showModal(modal(draft, 'session-start', draft.copy.wizard.setStart, [
+        field('start', this.format(draft, draft.copy.date.startLabel, { zone: timeZone }), draft.copy.date.placeholder, 80, currentStart),
       ]));
     } else if (interaction.isModalSubmit() && action === 'session-start') {
       const start = interaction.fields.getTextInputValue('start').trim();
@@ -263,10 +275,10 @@ export class SessionWizard {
       await interaction.deferUpdate();
       let result: PublishResult;
       try {
-        result = await this.publish(step.session);
+        result = await this.publish(step.session, draft.target);
       } catch (error) {
         this.finish(interaction.user.id, draft.id);
-        await interaction.editReply(wizardMessage(this.copy.wizard.publishUnconfirmed));
+        await interaction.editReply(wizardMessage(draft.copy.wizard.publishUnconfirmed));
         throw error;
       }
       if (result.published) {
@@ -304,15 +316,15 @@ export class SessionWizard {
     }
 
     if (oldPrompt) {
-      const { title } = this.question(previous.step, true);
-      const detail = answer ? this.format(this.copy.wizard.current, { answer: answerText(answer) }) : undefined;
+      const { title } = this.question(draft, previous.step, true);
+      const detail = answer ? this.format(draft, draft.copy.wizard.current, { answer: answerText(answer) }) : undefined;
       await oldPrompt.edit(wizardMessage(questionCard(title, detail))).catch(() => undefined);
     }
   }
 
   private setStart(draft: WizardDraft, step: SchedulingStep, start: string, userId: string) {
     try {
-      const { timeZone, locale } = this.dateSettings;
+      const { timeZone, locale } = draft.target;
       const startsAt = parseSessionStart(start, timeZone, Date.now(), locale);
       const session = step.kind === 'review' ? step.session : {
         gameId: step.game.id === null ? null : String(step.game.id), gameName: step.game.name.trim(), heroUrl: step.game.heroUrl,
@@ -320,7 +332,7 @@ export class SessionWizard {
       };
       draft.step = { kind: 'review', session: { ...session, startsAt } };
     } catch (error) {
-      return error instanceof Error ? error.message : this.copy.wizard.invalidStart;
+      return error instanceof Error ? error.message : draft.copy.wizard.invalidStart;
     }
   }
 
@@ -337,25 +349,28 @@ export class SessionWizard {
 
   private render(draft: WizardDraft, notice?: string) {
     const step = draft.step;
-    const copy = this.copy.wizard;
+    const copy = draft.copy.wizard;
     const rows: WizardRow[] = [];
     const controls = new ActionRowBuilder<ButtonBuilder>();
     if (step.kind === 'game') {
       if (step.results.length) {
+        const start = step.page * gamesPerPage;
         rows.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
           new StringSelectMenuBuilder().setCustomId(id(draft, 'game')).setPlaceholder(copy.selectGame).addOptions(
-            step.results.map(({ id, name, release_date }) => {
+            step.results.slice(start, start + gamesPerPage).map(({ id, name, release_date }) => {
               const year = typeof release_date === 'number' && release_date > 0
                 ? new Date(release_date * 1000).getUTCFullYear()
                 : undefined;
               return {
                 label: name.trim().slice(0, 100).toWellFormed(),
                 value: String(id),
-                description: year ? this.format(copy.releaseYear, { year }) : undefined,
+                description: year ? this.format(draft, copy.releaseYear, { year }) : undefined,
               };
             }),
           ),
         ));
+        if (start > 0) controls.addComponents(button(draft, 'previous-games', copy.previousGames, ButtonStyle.Secondary));
+        if (start + gamesPerPage < step.results.length) controls.addComponents(button(draft, 'next-games', copy.nextGames, ButtonStyle.Secondary));
       }
       if (!draft.dm) controls.addComponents(button(draft, 'search', this.games ? copy.searchGames : copy.enterGameName));
     } else if (step.kind === 'limit') {
@@ -372,17 +387,20 @@ export class SessionWizard {
     if (draft.history.length) controls.addComponents(button(draft, 'back', copy.back, ButtonStyle.Secondary));
     rows.push(controls.addComponents(button(draft, 'cancel', copy.cancel, ButtonStyle.Secondary)));
 
-    const { title, help } = this.question(step, draft.dm);
-    const current = draft.current ? this.format(copy.current, { answer: answerText(draft.current) }) : undefined;
-    const message = wizardMessage(questionCard(title, [notice, current, help].filter(Boolean).join('\n')), rows);
+    const { title, help } = this.question(draft, step, draft.dm);
+    const current = draft.current ? this.format(draft, copy.current, { answer: answerText(draft.current) }) : undefined;
+    const destination = step.kind === 'review' || (step.kind === 'game' && !step.results.length)
+      ? this.format(draft, copy.target, { channelId: draft.target.channelId, guildName: answerText(draft.target.guildName) })
+      : undefined;
+    const message = wizardMessage(questionCard(title, [notice, current, help, destination].filter(Boolean).join('\n')), rows);
     if (step.kind !== 'review') return message;
 
-    const preview = sessionCard(step.session, [{ userId: step.session.organizerId, status: 'going' }], this.dateSettings.locale);
+    const preview = sessionCard(step.session, [{ userId: step.session.organizerId, status: 'going' }], draft.target.locale);
     return { ...message, components: [preview, ...message.components] };
   }
 
-  private question(step: DraftStep, dm: boolean): { title: string; help?: string } {
-    const copy = this.copy.wizard;
+  private question(draft: WizardDraft, step: DraftStep, dm: boolean): { title: string; help?: string } {
+    const copy = draft.copy.wizard;
     const input = dm ? 'dm' : 'form';
     switch (step.kind) {
       case 'game':
@@ -391,16 +409,16 @@ export class SessionWizard {
           ? { title: copy.resultsTitle, help: copy.resultsHelp[input] }
           : { title: copy.searchTitle, help: copy.searchHelp[input] };
       case 'limit':
-        return { title: copy.limitTitle, help: this.format(copy.limitHelp[input], { game: answerText(step.game.name) }) };
+        return { title: copy.limitTitle, help: this.format(draft, copy.limitHelp[input], { game: answerText(step.game.name) }) };
       case 'time':
-        return { title: copy.timeTitle, help: this.format(this.copy.date.help, { zone: this.dateSettings.timeZone }) };
+        return { title: copy.timeTitle, help: this.format(draft, draft.copy.date.help, { zone: draft.target.timeZone }) };
       case 'review':
         return { title: copy.reviewTitle, help: copy.reviewHelp };
     }
   }
 
-  private format(pattern: string, values: Record<string, string | number>): string {
-    return formatMessage(this.dateSettings.locale, pattern, values);
+  private format(draft: WizardDraft, pattern: string, values: Record<string, string | number>): string {
+    return formatMessage(draft.target.locale, pattern, values);
   }
 }
 
@@ -426,12 +444,8 @@ function answerText(answer: string): string {
   return escapeMarkdown(answer.replace(/\s+/g, ' ').trim().slice(0, 256).toWellFormed());
 }
 
-function comparableTitle(title: string): string {
-  return title.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
 function id(draft: WizardDraft, action: string): string {
-  return `wizard:${draft.id}:${action}`;
+  return `wizard:${draft.target.guildId}:${draft.id}:${action}`;
 }
 
 function button(draft: WizardDraft, action: string, label: string, style = ButtonStyle.Primary): ButtonBuilder {

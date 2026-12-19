@@ -5,6 +5,7 @@ import { SessionWizard } from '../dist/session-wizard.js';
 import { Sessions } from '../dist/sessions.js';
 
 const user = { id: '100000000000000001' };
+const target = { guildId: '100000000000000002', channelId: '100000000000000003', guildName: 'Test server', timeZone: 'UTC', locale: 'en' };
 
 function component(message, suffix) {
   return message.components.map((entry) => entry.toJSON()).filter(({ type }) => type === ComponentType.ActionRow)
@@ -63,7 +64,7 @@ test('plain DM answers advance the setup and publish only after confirmation', a
   const attempts = [];
   const edits = new Map();
   const heroUrl = 'https://cdn2.steamgriddb.com/hero/portal.png';
-  const wizard = new SessionWizard({ timeZone: 'UTC', locale: 'en' }, async (draft) => {
+  const wizard = new SessionWizard(async (draft) => {
     attempts.push(draft);
     return attempts.length === 1
       ? { published: false, content: 'Channel access denied.' }
@@ -71,7 +72,7 @@ test('plain DM answers advance the setup and publish only after confirmation', a
   }, {
     async search(term) {
       assert.equal(term, 'Portal');
-      return [{ id: 25, name: 'Portal 2' }];
+      return [{ id: 20, name: 'Portal' }, { id: 25, name: 'Portal 2' }];
     },
     async hero(id) {
       assert.equal(id, 25);
@@ -84,7 +85,7 @@ test('plain DM answers advance the setup and publish only after confirmation', a
     user: { ...user, async send(message) { dm = message; return prompt('setup', edits); } },
     deferReply(options) { assert.equal(options.flags, MessageFlags.Ephemeral); },
     editReply(reply) { assert.match(reply.content, /Continue in/); },
-  });
+  }, target);
 
   assert.match(content(dm), /Type its name/);
   assert.equal(await typed(wizard, 'Portal', 'public', ChannelType.GuildText), undefined);
@@ -93,6 +94,7 @@ test('plain DM answers advance the setup and publish only after confirmation', a
   assert.match(content(edits.get('setup')), /\*\*Current:\*\* Portal/);
   assert.equal(edits.get('setup').components.length, 1);
   assert.deepEqual(component(found, ':game').options.map(({ label, value }) => ({ label, value })), [
+    { label: 'Portal', value: '20' },
     { label: 'Portal 2', value: '25' },
   ]);
 
@@ -144,12 +146,14 @@ test('plain DM answers advance the setup and publish only after confirmation', a
   assert.equal(attempts.length, 2);
 });
 
-test('a unique exact title skips the results menu, while duplicate exact titles require a choice', async () => {
+test('the number of SteamGridDB results determines whether a choice is needed', async () => {
   const edits = new Map();
   const artworkRequests = [];
-  const wizard = new SessionWizard({ timeZone: 'UTC', locale: 'en' }, async () => assert.fail('No session should be published'), {
+  const wizard = new SessionWizard(async () => assert.fail('No session should be published'), {
     async search(query) {
+      if (query === 'Portal sequel') return [{ id: 25, name: 'Portal 2' }];
       if (query === 'PORTAL 2') return [{ id: 1, name: 'Portal 2 Demo' }, { id: 25, name: 'Portal 2' }];
+      if (query === 'No match') return [];
       return [{ id: 50, name: 'Doom', release_date: 755481600 }, { id: 51, name: 'DOOM', release_date: 1463112000 }];
     },
     async hero(id) {
@@ -161,16 +165,24 @@ test('a unique exact title skips the results menu, while duplicate exact titles 
     user: { ...user, async send() { return prompt('setup', edits); } },
     deferReply() {},
     editReply() {},
-  });
+  }, target);
 
-  const exact = await typed(wizard, 'PORTAL 2', 'exact', ChannelType.DM, edits);
-  assert.match(content(exact), /Selected game: \*\*Portal 2\*\*/);
-  assert.equal(component(exact, ':game'), undefined);
-  assert.match(content(edits.get('setup')), /\*\*Current:\*\* Portal 2/);
+  const missing = await typed(wizard, 'No match', 'missing', ChannelType.DM, edits);
+  assert.match(content(missing), /No games found/);
+  assert.equal(component(missing, ':game'), undefined);
+
+  const multiple = await typed(wizard, 'PORTAL 2', 'multiple', ChannelType.DM, edits);
+  assert.deepEqual(component(multiple, ':game').options.map(({ label }) => label), ['Portal 2 Demo', 'Portal 2']);
+  assert.deepEqual(artworkRequests, []);
+
+  const single = await typed(wizard, 'Portal sequel', 'single', ChannelType.DM, edits);
+  assert.match(content(single), /Selected game: \*\*Portal 2\*\*/);
+  assert.equal(component(single, ':game'), undefined);
+  assert.match(content(edits.get('multiple')), /\*\*Current:\*\* Portal 2/);
   assert.deepEqual(artworkRequests, [25]);
 
-  const back = await action(wizard, exact, ':back', 'button', null, 'exact', 'search-again', edits);
-  assert.match(content(back), /Search for a game/);
+  const back = await action(wizard, single, ':back', 'button', null, 'single', 'search-again', edits);
+  assert.match(content(back), /Choose a game from the search results/);
   const ambiguous = await typed(wizard, 'Doom', 'ambiguous');
   assert.match(content(ambiguous), /Choose a game from the search results/);
   assert.deepEqual(component(ambiguous, ':game').options.map(({ value, description }) => ({ value, description })), [
@@ -180,14 +192,33 @@ test('a unique exact title skips the results menu, while duplicate exact titles 
   assert.deepEqual(artworkRequests, [25]);
 });
 
+test('search results beyond the Discord dropdown limit remain selectable', async () => {
+  const games = Array.from({ length: 27 }, (_, index) => ({ id: index + 1, name: `Game ${index + 1}` }));
+  const wizard = new SessionWizard(async () => assert.fail('No session should be published'), {
+    async search() { return games; },
+    async hero(id) { assert.equal(id, 27); return null; },
+  });
+  await wizard.start({ user: { ...user, async send() { return prompt('setup'); } }, deferReply() {}, editReply() {} }, target);
+
+  const firstPage = await typed(wizard, 'Game', 'results');
+  assert.equal(component(firstPage, ':game').options.length, 25);
+  const lastPage = await action(wizard, firstPage, ':next-games', 'button', null, 'results');
+  assert.deepEqual(component(lastPage, ':game').options.map(({ label }) => label), ['Game 26', 'Game 27']);
+  const back = await action(wizard, lastPage, ':previous-games', 'button', null, 'results');
+  assert.equal(component(back, ':game').options[0].label, 'Game 1');
+  const next = await action(wizard, back, ':next-games', 'button', null, 'results');
+  const selected = await action(wizard, next, ':game', 'select', '27', 'results');
+  assert.match(content(selected), /Selected game: \*\*Game 27\*\*/);
+});
+
 test('without SteamGridDB the entered game name can be published and stored', async (t) => {
   for (const dm of [true, false]) {
     await t.test(dm ? 'direct message' : 'private form', async (scenario) => {
       const sessions = new Sessions(':memory:');
       scenario.after(() => sessions.close());
       let published;
-      const wizard = new SessionWizard({ timeZone: 'UTC', locale: 'en' }, async (draft) => {
-        published = sessions.create(draft);
+      const wizard = new SessionWizard(async (draft) => {
+        published = sessions.create(draft, target);
         return { published: true, content: 'Session posted.' };
       });
 
@@ -206,7 +237,7 @@ test('without SteamGridDB the entered game name can be published and stored', as
           if (!dm) initial = message;
           return { id: 'setup' };
         },
-      });
+      }, target);
       assert.match(content(initial), /Enter game name/);
 
       const gameName = 'Friday Co-op';
@@ -233,7 +264,7 @@ test('without SteamGridDB the entered game name can be published and stored', as
       assert.equal(card.components[0].type, ComponentType.TextDisplay);
       assert.match(card.components[0].content, /^# Friday Co-op\n/);
       await action(wizard, review, ':publish', 'button', null, dm ? 'review' : 'setup');
-      const stored = sessions.get(published.id);
+      const stored = sessions.get(published.id, target);
       assert.equal(stored.gameName, gameName);
       assert.equal(stored.gameId, null);
       assert.equal(stored.heroUrl, null);
@@ -241,8 +272,48 @@ test('without SteamGridDB the entered game name can be published and stored', as
   }
 });
 
+test('switching servers keeps DM answers and the published session tied to the most recent draft', async () => {
+  const published = [];
+  const wizard = new SessionWizard(async (draft, destination) => {
+    published.push({ draft, destination });
+    return { content: 'Spieltermin veröffentlicht.', published: true };
+  });
+  const other = { ...target, guildId: '100000000000000004', channelId: '100000000000000005', guildName: 'Second server', locale: 'de', timeZone: 'Europe/Berlin' };
+  async function start(settings, messageId) {
+    let payload;
+    await wizard.start({
+      user: { ...user, async send(message) { payload = message; return prompt(messageId); } },
+      deferReply() {},
+      editReply() {},
+    }, settings);
+    return payload;
+  }
+
+  const first = await start(target, 'first');
+  const second = await start(other, 'second');
+  assert.match(content(first), /Test server/);
+  assert.match(content(second), /Second server/);
+  assert.match((await action(wizard, first, ':cancel', 'button', null, 'first')).content, /no longer active/);
+  let response;
+  await wizard.handleMessage({
+    author: user, channel: { type: ChannelType.DM }, content: 'Wrong server', reference: { messageId: 'first' },
+    async reply(message) { response = message.content; },
+  });
+  assert.match(response, /neuesten Nachricht/);
+
+  await typed(wizard, 'Co-op', 'limit');
+  await typed(wizard, '2', 'time');
+  const review = await typed(wizard, '2090-01-02 20:00', 'review');
+  assert.match(content(review), /Second server/);
+  await action(wizard, review, ':publish', 'button', null, 'review');
+  assert.equal(published.length, 1);
+  assert.equal(published[0].destination.guildId, other.guildId);
+  assert.equal(published[0].destination.channelId, other.channelId);
+  assert.equal(published[0].draft.startsAt, Date.UTC(2090, 0, 2, 19));
+});
+
 test('German mode uses German menus, forms, validation, and preview when DMs are blocked', async () => {
-  const wizard = new SessionWizard({ timeZone: 'UTC', locale: 'de' }, async () => assert.fail('No session should be published'), {
+  const wizard = new SessionWizard(async () => assert.fail('No session should be published'), {
     async search() { return [{ id: 25, name: 'Portal 2' }]; },
     async hero() { return null; },
   });
@@ -251,7 +322,7 @@ test('German mode uses German menus, forms, validation, and preview when DMs are
     user: { ...user, async send() { throw new Error('Cannot send messages to this user'); } },
     deferReply(options) { assert.equal(options.flags, MessageFlags.Ephemeral); },
     editReply(message) { reply = message; return { id: 'setup' }; },
-  });
+  }, { ...target, locale: 'de' });
   assert.equal(await typed(wizard, 'Portal', 'public', ChannelType.DM), undefined);
   assert.match(content(reply), /Suche nach einem Spiel/);
   assert.equal(component(reply, ':search').label, 'Spiele suchen');

@@ -1,22 +1,53 @@
 import {
-  ApplicationCommandType, ChannelType, DiscordAPIError, Events, MessageFlags, RESTJSONErrorCodes, Routes, SlashCommandBuilder,
+  ApplicationCommandType, ApplicationIntegrationType, ChannelType, DiscordAPIError, Events, InteractionContextType,
+  Locale as DiscordLocale, MessageFlags, PermissionFlagsBits, RESTJSONErrorCodes, Routes, SlashCommandBuilder,
 } from 'discord.js';
 import type {
-  ButtonInteraction, Client, Interaction, RESTGetAPIApplicationGuildCommandsResult,
+  ButtonInteraction, ChatInputCommandInteraction, Client, Interaction, RESTGetAPIApplicationGuildCommandsResult,
 } from 'discord.js';
+import { IANAZone } from 'luxon';
 import type { readConfig } from './config.js';
-import { formatMessage, getLocale } from './i18n.js';
-import type { Messages } from './i18n.js';
+import { availableLocales, defaultLocale, formatMessage, getLocale } from './i18n.js';
+import type { Locale } from './i18n.js';
 import { noMentions, sessionMessage } from './session-message.js';
 import { SessionWizard } from './session-wizard.js';
 import type { PublishResult } from './session-wizard.js';
-import type { AttendanceAction, SessionDraft, Sessions } from './sessions.js';
+import type { AttendanceAction, GuildSettings, SessionDraft, Sessions, SessionTarget } from './sessions.js';
 import type { SteamGridDb } from './steam-grid-db.js';
 
 type Config = ReturnType<typeof readConfig>;
 const commandName = 'create';
-const oldCommandNames = ['ready-up', 'start', 'game-session'];
+const setupCommandName = 'setup';
+const oldGuildCommands = [commandName, 'ready-up', 'start', 'game-session'];
 const attendanceButton = /^session:(\d+):(going|late|maybe|leave)$/;
+const channelPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
+
+function commands() {
+  const en = getLocale(defaultLocale).messages.bot;
+  const de = getLocale('de').messages.bot;
+  const create = new SlashCommandBuilder()
+    .setName(commandName)
+    .setDescription(en.commandDescription)
+    .setDescriptionLocalization(DiscordLocale.German, de.commandDescription)
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+    .setContexts(InteractionContextType.Guild);
+  const setup = new SlashCommandBuilder()
+    .setName(setupCommandName)
+    .setDescription(en.setup.description)
+    .setDescriptionLocalization(DiscordLocale.German, de.setup.description)
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+    .setContexts(InteractionContextType.Guild)
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addChannelOption((option) => option.setName('channel')
+      .setDescription(en.setup.channel).setDescriptionLocalization(DiscordLocale.German, de.setup.channel)
+      .addChannelTypes(ChannelType.GuildText).setRequired(true))
+    .addStringOption((option) => option.setName('language')
+      .setDescription(en.setup.language).setDescriptionLocalization(DiscordLocale.German, de.setup.language)
+      .addChoices(...availableLocales.map((value) => ({ name: new Intl.DisplayNames([value], { type: 'language' }).of(value) ?? value, value }))))
+    .addStringOption((option) => option.setName('timezone')
+      .setDescription(en.setup.timeZone).setDescriptionLocalization(DiscordLocale.German, de.setup.timeZone));
+  return [create, setup];
+}
 
 export function logError(context: string, error: unknown) {
   // Discord errors can contain authenticated request URLs.
@@ -28,7 +59,6 @@ export function logError(context: string, error: unknown) {
 export class Bot {
   private readonly updates = new Map<number, Promise<void>>();
   private readonly wizard: SessionWizard;
-  private readonly copy: Messages;
 
   constructor(
     private readonly client: Client,
@@ -36,8 +66,7 @@ export class Bot {
     private readonly sessions: Sessions,
     games?: SteamGridDb,
   ) {
-    this.copy = getLocale(config.locale).messages;
-    this.wizard = new SessionWizard(config, (draft) => this.publishSession(draft), games);
+    this.wizard = new SessionWizard((draft, target) => this.publishSession(draft, target), games);
   }
 
   async start(): Promise<void> {
@@ -52,63 +81,113 @@ export class Bot {
       console.log(`Ready as ${readyClient.user.tag}.`);
     });
 
-    await this.registerCommand();
+    await this.registerCommands();
     await this.client.login(this.config.token);
   }
 
-  private async registerCommand(): Promise<void> {
-    const { applicationId, guildId, token } = this.config;
+  private async registerCommands(): Promise<void> {
+    const { applicationId, legacyGuild, token } = this.config;
     const rest = this.client.rest.setToken(token);
-    const commandsRoute = Routes.applicationGuildCommands(applicationId, guildId);
-    const registered = await rest.get(commandsRoute) as RESTGetAPIApplicationGuildCommandsResult;
-    const slashCommands = registered.filter((entry) => entry.type === ApplicationCommandType.ChatInput);
-    const legacy = oldCommandNames.flatMap((name) => slashCommands.filter((entry) => entry.name === name));
-    const rename = slashCommands.some((entry) => entry.name === commandName) ? undefined : legacy[0];
-    const body = new SlashCommandBuilder().setName(commandName).setDescription(this.copy.bot.commandDescription).toJSON();
-
-    if (rename) {
-      await rest.patch(Routes.applicationGuildCommand(applicationId, guildId, rename.id), { body });
-    } else {
-      await rest.post(commandsRoute, { body });
+    for (const command of commands()) {
+      await rest.post(Routes.applicationCommands(applicationId), { body: command.toJSON() });
     }
-    for (const retired of legacy) {
-      if (retired.id !== rename?.id) {
-        await rest.delete(Routes.applicationGuildCommand(applicationId, guildId, retired.id));
+    if (!legacyGuild) return;
+
+    // Guild-scoped commands from older versions would shadow the global commands.
+    try {
+      const { guildId } = legacyGuild;
+      const registered = await rest.get(Routes.applicationGuildCommands(applicationId, guildId)) as RESTGetAPIApplicationGuildCommandsResult;
+      for (const entry of registered) {
+        if (entry.type === ApplicationCommandType.ChatInput && oldGuildCommands.includes(entry.name)) {
+          await rest.delete(Routes.applicationGuildCommand(applicationId, guildId, entry.id));
+        }
       }
+    } catch (error) {
+      logError('Legacy guild command cleanup failed.', error);
     }
   }
 
   private async handle(interaction: Interaction): Promise<void> {
-    if ((interaction.guildId === null || interaction.guildId === this.config.guildId)
-      && (interaction.isButton() || interaction.isStringSelectMenu() || (interaction.isModalSubmit() && interaction.isFromMessage()))
+    if ((interaction.isButton() || interaction.isStringSelectMenu() || (interaction.isModalSubmit() && interaction.isFromMessage()))
       && interaction.customId.startsWith('wizard:')) {
-      await this.wizard.handle(interaction);
+      const guildId = interaction.guildId ?? interaction.customId.split(':')[1];
+      await this.wizard.handle(interaction, this.sessions.guildSettings(guildId)?.locale);
       return;
     }
 
-    if (interaction.guildId !== this.config.guildId) return;
-
-    if (interaction.isChatInputCommand() && interaction.commandName === commandName) {
-      await this.wizard.start(interaction);
-    } else if (interaction.isButton() && interaction.channelId === this.config.channelId) {
+    const { guildId, channelId } = interaction;
+    if (!guildId) return;
+    const settings = this.sessions.guildSettings(guildId);
+    if (interaction.isChatInputCommand()) {
+      if (interaction.commandName === setupCommandName) {
+        await this.setup(interaction, guildId, settings);
+      } else if (interaction.commandName === commandName) {
+        if (!settings) {
+          const locale = interaction.locale === DiscordLocale.German ? 'de' : defaultLocale;
+          await interaction.reply({ content: getLocale(locale).messages.bot.setup.required, flags: MessageFlags.Ephemeral });
+          return;
+        }
+        await this.wizard.start(interaction, { ...settings, guildName: interaction.guild?.name ?? guildId });
+      }
+    } else if (interaction.isButton() && channelId) {
       const match = attendanceButton.exec(interaction.customId);
-      if (match) await this.changeAttendance(interaction, Number(match[1]), match[2] as AttendanceAction);
+      if (match) await this.changeAttendance(interaction, Number(match[1]), { guildId, channelId }, match[2] as AttendanceAction, settings?.locale ?? defaultLocale);
     }
   }
 
-  private async publishSession(draft: SessionDraft): Promise<PublishResult> {
-    const { channelId, guildId } = this.config;
+  private async setup(interaction: ChatInputCommandInteraction, guildId: string, current?: GuildSettings): Promise<void> {
+    const initialLocale = current?.locale ?? (interaction.locale === DiscordLocale.German ? 'de' : defaultLocale);
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      await interaction.reply({ content: getLocale(initialLocale).messages.bot.setup.forbidden, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+    const selectedLocale = interaction.options.getString('language');
+    const locale = availableLocales.find((code) => code === selectedLocale) ?? current?.locale ?? defaultLocale;
+    const copy = getLocale(locale).messages.bot;
+    const timeZone = interaction.options.getString('timezone')?.trim() || current?.timeZone || 'UTC';
+    if (!IANAZone.isValidZone(timeZone)) {
+      await interaction.editReply(copy.setup.invalidTimeZone);
+      return;
+    }
+
+    const { id: channelId } = interaction.options.getChannel('channel', true);
     try {
       const channel = await this.client.channels.fetch(channelId);
       if (channel?.type !== ChannelType.GuildText || channel.guildId !== guildId) {
-        return { published: false, content: this.copy.bot.wrongChannel };
+        await interaction.editReply(copy.wrongChannel);
+        return;
       }
-      if (draft.startsAt <= Date.now()) return { published: false, content: this.copy.date.past };
+      const botMember = channel.guild.members.me ?? await channel.guild.members.fetchMe();
+      if (!channel.permissionsFor(botMember)?.has(channelPermissions)) {
+        await interaction.editReply(formatMessage(locale, copy.channelAccess, { channelId }));
+        return;
+      }
+    } catch (error) {
+      logError('Setup channel validation failed.', error);
+      await interaction.editReply(formatMessage(locale, copy.channelAccess, { channelId }));
+      return;
+    }
+
+    this.sessions.saveGuildSettings({ guildId, channelId, timeZone, locale });
+    await interaction.editReply({ content: formatMessage(locale, copy.setup.saved, { channelId, timeZone }), allowedMentions: noMentions });
+  }
+
+  private async publishSession(draft: SessionDraft, target: GuildSettings): Promise<PublishResult> {
+    const { channelId, guildId, locale } = target;
+    const copy = getLocale(locale).messages;
+    try {
+      const channel = await this.client.channels.fetch(channelId);
+      if (channel?.type !== ChannelType.GuildText || channel.guildId !== guildId) {
+        return { published: false, content: copy.bot.wrongChannel };
+      }
+      if (draft.startsAt <= Date.now()) return { published: false, content: copy.date.past };
 
       // Persist first so the buttons work even if Discord accepts the post and the response is lost.
-      const session = this.sessions.create(draft);
-      const message = await channel.send(sessionMessage(session, this.sessions.attendance(session.id), this.config.locale));
-      return { published: true, content: formatMessage(this.config.locale, this.copy.bot.posted, { url: message.url }) };
+      const session = this.sessions.create(draft, target);
+      const message = await channel.send(sessionMessage(session, this.sessions.attendance(session.id), locale));
+      return { published: true, content: formatMessage(locale, copy.bot.posted, { url: message.url }) };
     } catch (error) {
       if (!(error instanceof DiscordAPIError)) throw error;
 
@@ -118,32 +197,33 @@ export class Bot {
           logError('Session channel access denied.', error);
           return {
             published: false,
-            content: formatMessage(this.config.locale, this.copy.bot.channelAccess, { channelId }),
+            content: formatMessage(locale, copy.bot.channelAccess, { channelId }),
           };
         case RESTJSONErrorCodes.UnknownChannel:
           logError('Session channel was not found.', error);
-          return { published: false, content: this.copy.bot.missingChannel };
+          return { published: false, content: copy.bot.missingChannel };
         default:
           throw error;
       }
     }
   }
 
-  private async changeAttendance(interaction: ButtonInteraction, id: number, action: AttendanceAction): Promise<void> {
+  private async changeAttendance(interaction: ButtonInteraction, id: number, target: SessionTarget, action: AttendanceAction, locale: Locale): Promise<void> {
     await interaction.deferUpdate();
 
     // Serialize writes to the Discord message so a slower edit cannot restore an old roster.
     const previous = this.updates.get(id) ?? Promise.resolve();
     const update = previous.catch(() => undefined).then(async () => {
-      const result = this.sessions.changeAttendance(id, interaction.user.id, action, Date.now());
+      const copy = getLocale(locale).messages.bot;
+      const result = this.sessions.changeAttendance(id, target, interaction.user.id, action, Date.now());
       if (typeof result === 'string') {
-        await interaction.followUp({ content: this.copy.bot.attendance[result], flags: MessageFlags.Ephemeral, allowedMentions: noMentions });
+        await interaction.followUp({ content: copy.attendance[result], flags: MessageFlags.Ephemeral, allowedMentions: noMentions });
         return;
       }
 
       try {
         const people = this.sessions.attendance(id);
-        const message = sessionMessage(result.session, people, this.config.locale);
+        const message = sessionMessage(result.session, people, locale);
         if (interaction.message.flags.has(MessageFlags.IsComponentsV2)) {
           await interaction.message.edit(message);
         } else {
@@ -152,7 +232,7 @@ export class Bot {
       } catch (error) {
         logError('Session message update failed.', error);
         await interaction.followUp({
-          content: this.copy.bot.refreshFailed,
+          content: copy.refreshFailed,
           flags: MessageFlags.Ephemeral,
         });
       }

@@ -1,20 +1,27 @@
 # Ready Check
 
-Ready Check schedules game sessions on one Discord server. It posts sessions in a dedicated text channel where members can respond with **Going**, **Running late**, **Maybe**, or **Leave**.
+Ready Check schedules game sessions on Discord. Each server has its own session channel, language, and time zone. Members can respond with **Going**, **Running late**, **Maybe**, or **Leave**.
 
-## Configuration
+## Install the hosted bot
+
+1. [Add Ready Check to your server](https://discord.com/oauth2/authorize?client_id=1583772159757516892). You need **Manage Server** to add and configure it.
+2. Run `/setup` and choose a text channel. Optionally select a language and an IANA time zone. New servers default to English and UTC. In private channels, grant the bot **View Channel**, **Send Messages**, and **Embed Links**.
+3. Use `/create` to start scheduling. The bot shows the server and target channel in the setup and preview.
+
+Run `/setup` again to change the server settings. Sessions already posted keep their original channel. Each member can have one active draft at a time across servers.
+
+## Configure your own Discord application
 
 1. Install Docker with Docker Compose and copy `.env.example` to `.env` in your deployment directory.
 2. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application. Copy its Application ID from **General Information** to `DISCORD_APPLICATION_ID`. Open **Bot**, generate a token, and set `DISCORD_TOKEN` in `.env`.
 3. Use the application's **Installation** settings to install it on your server with the `bot` and `applications.commands` scopes. Grant the bot **View Channel**, **Send Messages**, and **Embed Links** in the session channel. The bot uses no privileged intents.
-4. In Discord settings, enable **Advanced → Developer Mode**. Right-click the server and the session text channel to copy their IDs. Set `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` in `.env`.
-5. For game search and artwork, create a [SteamGridDB API key](https://www.steamgriddb.com/profile/preferences/api) and set `STEAMGRIDDB_API_KEY` in `.env`. Leave it empty to use manually entered game names.
+4. For game search and artwork, create a [SteamGridDB API key](https://www.steamgriddb.com/profile/preferences/api) and set `STEAMGRIDDB_API_KEY` in `.env`. Leave it empty to use manually entered game names.
 
 Keep `.env` local. It contains the bot token and API key and is excluded from Git and the Docker build context.
 
 ## Run a published image
 
-Put `compose.self-host.yaml` alongside your `.env`. Compose defaults to `ghcr.io/regnerisch/discord-ready-check-bot:latest`. Set `READY_CHECK_VERSION` to a published tag such as `v0.1.0` to pin a specific version. Then run:
+Put `compose.self-host.yaml` alongside your `.env`. Compose defaults to `ghcr.io/regnerisch/discord-ready-check-bot:latest`. Set `READY_CHECK_VERSION` to a published tag such as `v0.2.0` to pin a specific version. Then run:
 
 ```sh
 docker compose -f compose.self-host.yaml pull
@@ -24,24 +31,26 @@ docker compose -f compose.self-host.yaml logs -f bot
 
 Use your own Discord application for each installation. The bot connects to Discord over an outbound connection, so the Compose file exposes no ports. To update, run `pull` and `up -d` again. If you pinned a version, change `READY_CHECK_VERSION` in `.env` first. Keep the named `bot-data` volume to retain sessions and responses.
 
+On the first upgrade from the single-server version, keep `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` in `.env` so the bot can assign existing sessions and import the server settings. After startup, manage the settings with `/setup`.
+
 ## Build from source
 
 From the project directory, run `docker compose up -d --build`. Use `docker compose logs -f bot` to follow startup.
 
-After the `Ready as` message, `/create` opens the session setup on the configured server.
+After the `Ready as` message, use `/setup` on your server and then `/create` to schedule a session.
 
-If Discord reports **Missing Access** (`50001`), verify that `DISCORD_CHANNEL_ID` points to the intended text channel. Open that channel's **Edit Channel → Permissions**, add the Ready Check bot or its role, and allow **View Channel**, **Send Messages**, and **Embed Links**. Permission changes take effect without restarting the bot.
+If Discord reports **Missing Access** (`50001`), verify the text channel selected with `/setup`. Open that channel's **Edit Channel → Permissions**, add the Ready Check bot or its role, and allow **View Channel**, **Send Messages**, and **Embed Links**. Permission changes take effect without restarting the bot.
 
 ## Schedule a session
 
 1. Run `/create` on the configured server. Continue in the bot's direct message. If Discord blocks direct messages, the setup opens in a private response in the channel where you ran the command.
-2. In the DM, type the game's title. With SteamGridDB, a unique exact match is selected automatically and other matches appear in a menu. With manual entry, the name you type becomes the session title. Reply with `0` for unlimited players or a whole number of at least `2` for a limit. In the private server response, use **Search games** or **Enter game name**, then **Set player limit**.
-3. Enter the start when prompted in the DM, or use **Set time** in the private server response. Try `tomorrow 20:00`, `Friday at 8pm`, or `YYYY-MM-DD HH:mm`. The bot interprets input in UTC by default. Set `TIME_ZONE` to an IANA name such as `America/New_York` to change the input time zone. Discord displays posted times in each viewer's local time zone.
+2. In the DM, type the game's title. With SteamGridDB, a single search result is selected automatically. When there are multiple results, choose a game from the menu. Use **More results** to see the next page if there are more than 25. With manual entry, the name you type becomes the session title. Reply with `0` for unlimited players or a whole number of at least `2` for a limit. In the private server response, use **Search games** or **Enter game name**, then **Set player limit**.
+3. Enter the start when prompted in the DM, or use **Set time** in the private server response. Try `tomorrow 20:00`, `Friday at 8pm`, or `YYYY-MM-DD HH:mm`. The input uses the server's configured time zone. Discord displays posted times in each viewer's local time zone.
 4. Review the preview and click **Publish session**. The organizer is added as **Going** and takes one spot. Drafts expire after 15 minutes or when the bot restarts.
 
 In DMs, each step gets its own card. Completed cards show the accepted answer. Use **Back** to revise the previous step.
 
-`LOCALE=en` is the default. Set `LOCALE=de` in `.env` for German setup prompts, command descriptions, session cards, and feedback. German mode accepts English and German date phrases such as `morgen um 20 Uhr` and `Freitag um 20 Uhr`. `TIME_ZONE` determines the time zone independently. Rerun `up -d` with the Compose file used for your installation to apply changes.
+Use `/setup` to switch the server's bot messages and date input between English and German. German mode also accepts English date phrases.
 
 **Going** and **Running late** each reserve a spot. **Maybe** appears on the session without reserving a spot. **Leave** removes the member's response. Members can change their response until the start time.
 
@@ -51,15 +60,15 @@ The `bot-data` Docker volume stores sessions and responses. Recreating the conta
 
 1. Copy `locales/en.json` to a JSON file named after the new language code. Translate the values and keep the keys and ICU placeholder names such as `{game}` and `{count}`. The file can define plural forms for its language.
 2. Import and register the translation in `src/i18n.ts`. The registry checks required keys against the English file. Add aliases and a Chrono date parser in the same entry when available. English date input and `YYYY-MM-DD HH:mm` are available in every locale.
-3. Run `npm test`, set `LOCALE` to the new code, and rebuild with `docker compose up -d --build bot`.
+3. Run `npm test`, rebuild with `docker compose up -d --build bot`, and choose the new language with `/setup`.
 
 ## Publish an image
 
 Push a version tag from a commit containing the workflow. GitHub Actions runs the tests and publishes a multi-platform image for `linux/amd64` and `linux/arm64` to `ghcr.io/regnerisch/discord-ready-check-bot` with both the version tag and `latest`.
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 After the first successful push, open the package on GitHub and set its visibility to **Public** to allow anonymous pulls. Share the version tag, `compose.self-host.yaml`, and `.env.example` with self-hosters.

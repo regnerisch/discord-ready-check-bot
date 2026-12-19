@@ -1,6 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { Locale } from './i18n.js';
+
+export type SessionTarget = { guildId: string; channelId: string };
+export type GuildSettings = SessionTarget & { timeZone: string; locale: Locale };
 
 export type SessionDraft = {
   gameId: string | null;
@@ -11,7 +15,7 @@ export type SessionDraft = {
   playerLimit: number | null;
 };
 
-export type Session = SessionDraft & { id: number };
+export type Session = SessionDraft & SessionTarget & { id: number };
 export type AttendanceStatus = 'going' | 'late' | 'maybe';
 export type AttendanceAction = AttendanceStatus | 'leave';
 export type Attendance = { userId: string; status: AttendanceStatus };
@@ -19,7 +23,7 @@ export type Attendance = { userId: string; status: AttendanceStatus };
 export class Sessions {
   private readonly db: DatabaseSync;
 
-  constructor(path: string) {
+  constructor(path: string, legacyGuild?: GuildSettings) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec(`
@@ -31,8 +35,17 @@ export class Sessions {
       this.db.exec(`
         BEGIN IMMEDIATE;
 
+        CREATE TABLE IF NOT EXISTS guild_settings (
+          guildId TEXT PRIMARY KEY,
+          channelId TEXT NOT NULL,
+          timeZone TEXT NOT NULL,
+          locale TEXT NOT NULL
+        ) STRICT;
+
         CREATE TABLE IF NOT EXISTS sessions (
           id INTEGER PRIMARY KEY,
+          guildId TEXT NOT NULL,
+          channelId TEXT NOT NULL,
           gameId TEXT NOT NULL,
           gameName TEXT NOT NULL,
           heroUrl TEXT,
@@ -49,8 +62,19 @@ export class Sessions {
         ) STRICT;
       `);
       const columns = this.db.prepare('PRAGMA table_info(sessions)').all();
-      if (!columns.some((column) => column.name === 'heroUrl')) {
-        this.db.exec('ALTER TABLE sessions ADD COLUMN heroUrl TEXT');
+      for (const name of ['heroUrl', 'guildId', 'channelId']) {
+        if (!columns.some((column) => column.name === name)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${name} TEXT`);
+      }
+      if (legacyGuild) {
+        this.db.prepare(`
+          INSERT INTO guild_settings (guildId, channelId, timeZone, locale) VALUES (?, ?, ?, ?)
+          ON CONFLICT (guildId) DO NOTHING
+        `).run(legacyGuild.guildId, legacyGuild.channelId, legacyGuild.timeZone, legacyGuild.locale);
+        this.db.prepare(`
+          UPDATE sessions SET guildId = ?, channelId = ? WHERE guildId IS NULL OR channelId IS NULL
+        `).run(legacyGuild.guildId, legacyGuild.channelId);
+      } else if (this.db.prepare('SELECT 1 FROM sessions WHERE guildId IS NULL OR channelId IS NULL LIMIT 1').get()) {
+        throw new Error('Set DISCORD_GUILD_ID and DISCORD_CHANNEL_ID to migrate the existing single-server database.');
       }
       this.db.exec('COMMIT');
     } catch (error) {
@@ -59,23 +83,35 @@ export class Sessions {
     }
   }
 
-  create(draft: SessionDraft): Session {
+  guildSettings(guildId: string): GuildSettings | undefined {
+    const settings = this.db.prepare('SELECT * FROM guild_settings WHERE guildId = ?').get(guildId) as GuildSettings | undefined;
+    return settings && { ...settings };
+  }
+
+  saveGuildSettings({ guildId, channelId, timeZone, locale }: GuildSettings): void {
+    this.db.prepare(`
+      INSERT INTO guild_settings (guildId, channelId, timeZone, locale) VALUES (?, ?, ?, ?)
+      ON CONFLICT (guildId) DO UPDATE SET channelId = excluded.channelId, timeZone = excluded.timeZone, locale = excluded.locale
+    `).run(guildId, channelId, timeZone, locale);
+  }
+
+  create(draft: SessionDraft, { guildId, channelId }: SessionTarget): Session {
     return this.transaction(() => {
       const inserted = this.db.prepare(`
-        INSERT INTO sessions (gameId, gameName, heroUrl, organizerId, startsAt, playerLimit)
-        VALUES (COALESCE(?, ''), ?, ?, ?, ?, ?)
-      `).run(draft.gameId, draft.gameName, draft.heroUrl, draft.organizerId, draft.startsAt, draft.playerLimit);
+        INSERT INTO sessions (guildId, channelId, gameId, gameName, heroUrl, organizerId, startsAt, playerLimit)
+        VALUES (?, ?, COALESCE(?, ''), ?, ?, ?, ?, ?)
+      `).run(guildId, channelId, draft.gameId, draft.gameName, draft.heroUrl, draft.organizerId, draft.startsAt, draft.playerLimit);
       const id = Number(inserted.lastInsertRowid);
       this.db.prepare(`INSERT INTO attendance (sessionId, userId, status) VALUES (?, ?, 'going')`).run(id, draft.organizerId);
-      return { id, ...draft };
+      return { id, guildId, channelId, ...draft };
     });
   }
 
-  get(id: number): Session | undefined {
+  get(id: number, { guildId, channelId }: SessionTarget): Session | undefined {
     const session = this.db.prepare(`
-      SELECT id, NULLIF(gameId, '') AS gameId, gameName, heroUrl, organizerId, startsAt, playerLimit
-      FROM sessions WHERE id = ?
-    `).get(id) as Session | undefined;
+      SELECT id, guildId, channelId, NULLIF(gameId, '') AS gameId, gameName, heroUrl, organizerId, startsAt, playerLimit
+      FROM sessions WHERE id = ? AND guildId = ? AND channelId = ?
+    `).get(id, guildId, channelId) as Session | undefined;
     return session && { ...session };
   }
 
@@ -86,8 +122,8 @@ export class Sessions {
     return attendance.map((response) => ({ ...response }));
   }
 
-  changeAttendance(id: number, userId: string, action: AttendanceAction, now: number) {
-    return this.transaction(() => this.applyAttendanceChange(id, userId, action, now));
+  changeAttendance(id: number, target: SessionTarget, userId: string, action: AttendanceAction, now: number) {
+    return this.transaction(() => this.applyAttendanceChange(id, target, userId, action, now));
   }
 
   close(): void {
@@ -106,8 +142,8 @@ export class Sessions {
     }
   }
 
-  private applyAttendanceChange(id: number, userId: string, action: AttendanceAction, now: number) {
-    const session = this.get(id);
+  private applyAttendanceChange(id: number, target: SessionTarget, userId: string, action: AttendanceAction, now: number) {
+    const session = this.get(id, target);
     if (!session) return 'missing';
     if (session.startsAt <= now) return 'closed';
 

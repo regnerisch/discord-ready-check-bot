@@ -2,6 +2,16 @@
   "bot": {
     "commandDescription": "Start the guided setup for a game session",
     "wrongChannel": "The configured session channel must be a text channel on this server.",
+    "setup": {
+      "description": "Configure Ready Check for this server",
+      "channel": "Text channel where sessions are posted",
+      "language": "Language for bot messages and date input",
+      "timeZone": "IANA time zone such as UTC or America/New_York",
+      "required": "Ready Check is ready to be configured. Ask someone with Manage Server to run `/setup`.",
+      "forbidden": "You need the Manage Server permission to run `/setup`.",
+      "invalidTimeZone": "Enter an IANA time zone such as `UTC` or `America/New_York`.",
+      "saved": "Ready Check is set up. Sessions will be posted in <#{channelId}>. The time zone is **{timeZone}**. Use `/create` to schedule a session."
+    },
     "posted": "Session posted. {url}",
     "channelAccess": "I can’t post in <#{channelId}>. Ask a server admin to grant Ready Check View Channel, Send Messages, and Embed Links in the session channel.",
     "missingChannel": "I can’t find the session channel. Ask your administrator to verify DISCORD_CHANNEL_ID.",
@@ -15,6 +25,7 @@
   "wizard": {
     "setupBusy": "Your current setup is working on a request. Try again in a moment.",
     "continueInDm": "Continue in [your Ready Check DM]({url}).",
+    "target": "Posting to <#{channelId}> on **{guildName}**.",
     "expired": "This setup is no longer active. Run `/create` on the server to begin again.",
     "wait": "Please wait for the current step to finish.",
     "latest": "Use the latest message to continue this setup.",
@@ -37,6 +48,8 @@
     "current": "**Current:** {answer}",
     "invalidStart": "Enter a valid start time.",
     "selectGame": "Select a game",
+    "previousGames": "Previous results",
+    "nextGames": "More results",
     "releaseYear": "Released in {year}",
     "searchGames": "Search games",
     "setLimit": "Set player limit",
@@ -52,7 +65,7 @@
     },
     "searchTitle": "Search for a game.",
     "searchHelp": {
-      "dm": "Type its name here. A unique exact match is selected automatically.",
+      "dm": "Type its name here. If the search returns one result, I’ll select it automatically.",
       "form": "Use **Search games** to enter a title."
     },
     "limitTitle": "Enter the player limit.",

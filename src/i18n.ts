@@ -18,6 +18,7 @@ const locales = {
 
 export type Locale = keyof typeof locales;
 export const defaultLocale = 'en' satisfies Locale;
+export const availableLocales = Object.keys(locales) as Locale[];
 
 export function resolveLocale(value?: string): Locale {
   const requested = value?.trim().toLowerCase() || defaultLocale;

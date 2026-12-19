@@ -2,6 +2,16 @@
   "bot": {
     "commandDescription": "Starte die geführte Erstellung eines Spieltermins",
     "wrongChannel": "Der konfigurierte Terminkanal muss ein Textkanal auf diesem Server sein.",
+    "setup": {
+      "description": "Ready Check für diesen Server einrichten",
+      "channel": "Textkanal für veröffentlichte Spieltermine",
+      "language": "Sprache für Bot-Nachrichten und Datumseingaben",
+      "timeZone": "IANA-Zeitzone wie UTC oder Europe/Berlin",
+      "required": "Ready Check muss noch eingerichtet werden. Bitte jemanden mit der Berechtigung „Server verwalten“, `/setup` auszuführen.",
+      "forbidden": "Für `/setup` brauchst du die Berechtigung „Server verwalten“.",
+      "invalidTimeZone": "Gib eine IANA-Zeitzone wie `UTC` oder `Europe/Berlin` ein.",
+      "saved": "Ready Check ist eingerichtet. Termine erscheinen in <#{channelId}>. Die Zeitzone ist **{timeZone}**. Mit `/create` erstellst du einen Spieltermin."
+    },
     "posted": "Spieltermin veröffentlicht. {url}",
     "channelAccess": "Ich kann in <#{channelId}> nichts veröffentlichen. Bitte gib Ready Check im Terminkanal die Berechtigungen „Kanal ansehen“, „Nachrichten senden“ und „Links einbetten“.",
     "missingChannel": "Ich finde den Terminkanal nicht. Bitte lass DISCORD_CHANNEL_ID von jemandem aus der Serververwaltung prüfen.",
@@ -15,6 +25,7 @@
   "wizard": {
     "setupBusy": "Deine aktuelle Eingabe wird noch verarbeitet. Versuche es gleich noch einmal.",
     "continueInDm": "Mach in [deiner Direktnachricht von Ready Check]({url}) weiter.",
+    "target": "Der Termin erscheint in <#{channelId}> auf **{guildName}**.",
     "expired": "Diese Erstellung ist abgelaufen. Starte auf dem Server erneut mit `/create`.",
     "wait": "Warte bitte, bis der aktuelle Schritt abgeschlossen ist.",
     "latest": "Mach mit der neuesten Nachricht weiter.",
@@ -37,6 +48,8 @@
     "current": "**Aktuell:** {answer}",
     "invalidStart": "Gib eine gültige Startzeit ein.",
     "selectGame": "Spiel auswählen",
+    "previousGames": "Vorherige Treffer",
+    "nextGames": "Weitere Treffer",
     "releaseYear": "Erschienen {year}",
     "searchGames": "Spiele suchen",
     "setLimit": "Spielerlimit festlegen",
@@ -52,7 +65,7 @@
     },
     "searchTitle": "Suche nach einem Spiel.",
     "searchHelp": {
-      "dm": "Gib den Namen des Spiels ein. Einen eindeutigen exakten Treffer übernehme ich automatisch.",
+      "dm": "Gib den Namen des Spiels ein. Wenn die Suche nur einen Treffer liefert, übernehme ich ihn automatisch.",
       "form": "Gib über **Spiele suchen** einen Titel ein."
     },
     "limitTitle": "Gib das Spielerlimit ein.",

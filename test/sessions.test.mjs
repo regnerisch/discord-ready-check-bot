@@ -11,6 +11,7 @@ import { parseSessionStart } from '../dist/session-time.js';
 import { Sessions } from '../dist/sessions.js';
 
 const now = Date.UTC(2027, 0, 1);
+const target = { guildId: '100000000000000005', channelId: '100000000000000006' };
 const sessionDraft = {
   gameId: '25',
   gameName: 'Portal 2',
@@ -70,26 +71,26 @@ test('only one contender gets the final spot and changing or releasing it is con
     rmSync(directory, { recursive: true, force: true });
   });
 
-  const session = first.create(sessionDraft);
+  const session = first.create(sessionDraft, target);
   const { id } = session;
   assert.deepEqual(first.attendance(id), [{ userId: session.organizerId, status: 'going' }]);
-  assert.deepEqual(first.changeAttendance(id, 'two', 'maybe', now), { session });
+  assert.deepEqual(first.changeAttendance(id, target, 'two', 'maybe', now), { session });
   const contenders = await Promise.all([
-    Promise.resolve().then(() => first.changeAttendance(id, 'two', 'going', now)),
-    Promise.resolve().then(() => second.changeAttendance(id, 'three', 'late', now)),
+    Promise.resolve().then(() => first.changeAttendance(id, target, 'two', 'going', now)),
+    Promise.resolve().then(() => second.changeAttendance(id, target, 'three', 'late', now)),
   ]);
   assert.equal(contenders.filter((result) => result === 'full').length, 1);
   const winner = contenders[0] === 'full' ? 'three' : 'two';
   const loser = winner === 'two' ? 'three' : 'two';
-  assert.deepEqual(second.changeAttendance(id, winner, 'late', now), { session });
-  assert.deepEqual(first.changeAttendance(id, winner, 'leave', now), { session });
-  assert.deepEqual(second.changeAttendance(id, loser, 'going', now), { session });
+  assert.deepEqual(second.changeAttendance(id, target, winner, 'late', now), { session });
+  assert.deepEqual(first.changeAttendance(id, target, winner, 'leave', now), { session });
+  assert.deepEqual(second.changeAttendance(id, target, loser, 'going', now), { session });
   assert.deepEqual(first.attendance(id).filter(({ status }) => status !== 'maybe'), [
     { userId: session.organizerId, status: 'going' },
     { userId: loser, status: 'going' },
   ]);
-  assert.deepEqual(first.changeAttendance(id, session.organizerId, 'leave', now), { session });
-  assert.deepEqual(first.changeAttendance(id, winner, 'going', now), { session });
+  assert.deepEqual(first.changeAttendance(id, target, session.organizerId, 'leave', now), { session });
+  assert.deepEqual(first.changeAttendance(id, target, winner, 'going', now), { session });
 });
 
 test('preserves unlimited sessions, attendance, and button IDs across a restart', (t) => {
@@ -98,15 +99,15 @@ test('preserves unlimited sessions, attendance, and button IDs across a restart'
   const path = join(directory, 'sessions.sqlite');
   const first = new Sessions(path);
   const heroUrl = 'https://cdn2.steamgriddb.com/hero/portal.png';
-  const session = first.create({ ...sessionDraft, heroUrl, playerLimit: null });
+  const session = first.create({ ...sessionDraft, heroUrl, playerLimit: null }, target);
   for (const userId of ['100000000000000002', '100000000000000003', '100000000000000004']) {
-    assert.deepEqual(first.changeAttendance(session.id, userId, 'going', now), { session });
+    assert.deepEqual(first.changeAttendance(session.id, target, userId, 'going', now), { session });
   }
   first.close();
 
   const reopened = new Sessions(path);
   t.after(() => reopened.close());
-  const storedSession = reopened.get(session.id);
+  const storedSession = reopened.get(session.id, target);
   assert.deepEqual(storedSession, session);
   const payload = sessionMessage(storedSession, reopened.attendance(session.id));
   const { components } = payload.components[0].toJSON();
@@ -120,21 +121,23 @@ test('preserves unlimited sessions, attendance, and button IDs across a restart'
   assert.deepEqual(components.at(-1).components.map(({ custom_id }) => custom_id), [
     `session:${session.id}:going`, `session:${session.id}:late`, `session:${session.id}:maybe`, `session:${session.id}:leave`,
   ]);
-  assert.deepEqual(reopened.changeAttendance(session.id, '100000000000000003', 'late', now), { session });
-  assert.equal(reopened.changeAttendance(session.id, '100000000000000003', 'leave', session.startsAt), 'closed');
+  assert.deepEqual(reopened.changeAttendance(session.id, target, '100000000000000003', 'late', now), { session });
+  assert.equal(reopened.changeAttendance(session.id, target, '100000000000000003', 'leave', session.startsAt), 'closed');
 });
 
-test('older sessions keep their attendance when the artwork column is added', (t) => {
+test('older sessions keep their attendance when migrated to a configured server', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
   const path = join(directory, 'sessions.sqlite');
   const first = new Sessions(path);
-  const session = first.create(sessionDraft);
-  first.changeAttendance(session.id, '100000000000000002', 'going', now);
+  const session = first.create(sessionDraft, target);
+  first.changeAttendance(session.id, target, '100000000000000002', 'going', now);
   first.close();
 
   const legacy = new DatabaseSync(path);
   legacy.exec(`
     ALTER TABLE sessions DROP COLUMN heroUrl;
+    ALTER TABLE sessions DROP COLUMN guildId;
+    ALTER TABLE sessions DROP COLUMN channelId;
     ALTER TABLE sessions ADD COLUMN endsAt INTEGER CHECK (endsAt > startsAt);
   `);
   const legacyEnd = session.startsAt + 3600000;
@@ -142,12 +145,15 @@ test('older sessions keep their attendance when the artwork column is added', (t
   legacy.prepare('DELETE FROM attendance WHERE sessionId = ? AND userId = ?').run(session.id, session.organizerId);
   legacy.close();
 
-  const migrated = new Sessions(path);
+  assert.throws(() => new Sessions(path), /migrate the existing single-server database/);
+  const legacyGuild = { ...target, locale: 'de', timeZone: 'Europe/Berlin' };
+  const migrated = new Sessions(path, legacyGuild);
+  assert.deepEqual(migrated.guildSettings(target.guildId), legacyGuild);
   t.after(() => {
     migrated.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  const stored = migrated.get(session.id);
+  const stored = migrated.get(session.id, target);
   assert.deepEqual(stored, session);
   const attendees = migrated.attendance(session.id);
   assert.deepEqual(attendees, [{ userId: '100000000000000002', status: 'going' }]);

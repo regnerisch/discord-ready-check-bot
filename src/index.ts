@@ -14,7 +14,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  const sessions = new Sessions(config.databasePath);
+  let sessions: Sessions;
+  try {
+    sessions = new Sessions(config.databasePath, config.legacyGuild);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Could not open the session database.');
+    process.exitCode = 1;
+    return;
+  }
   const client = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages],
     partials: [Partials.Channel],
