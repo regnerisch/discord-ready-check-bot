@@ -25,7 +25,7 @@ function naturalDateTime(input: string, zone: string, now: number, locale: Local
   }
 }
 
-export function parseSessionStart(value: string, zone: string, now: number, locale: Locale = defaultLocale): number {
+function parseSessionTime(value: string, zone: string, now: number, locale: Locale): number {
   const copy = getLocale(locale).messages.date;
   const input = value.trim();
   const wallTime = calendarFormat.test(input) ? input : naturalDateTime(input, zone, now, locale);
@@ -36,7 +36,23 @@ export function parseSessionStart(value: string, zone: string, now: number, loca
   if (time.getPossibleOffsets().length > 1) {
     throw new Error(formatMessage(locale, copy.ambiguous, { zone }));
   }
-  const startsAt = time.toMillis();
+  return time.toMillis();
+}
+
+export function parseSessionStart(value: string, zone: string, now: number, locale: Locale = defaultLocale): number {
+  const startsAt = parseSessionTime(value, zone, now, locale);
+  const copy = getLocale(locale).messages.date;
   if (startsAt <= now) throw new Error(copy.past);
   return startsAt;
+}
+
+export function parseSessionEnd(value: string, zone: string, now: number, startsAt: number, locale: Locale = defaultLocale): number | null {
+  const input = value.trim();
+  if (!input) return null;
+
+  const date = DateTime.fromMillis(startsAt, { zone, locale: 'en-US' }).toFormat('yyyy-MM-dd');
+  const end = /^\d{2}:\d{2}$/.test(input) ? `${date} ${input}` : input;
+  const endsAt = parseSessionTime(end, zone, now, locale);
+  if (endsAt <= startsAt) throw new Error(getLocale(locale).messages.date.endBeforeStart);
+  return endsAt;
 }

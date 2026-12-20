@@ -146,7 +146,7 @@ test('plain DM answers advance the setup and publish only after confirmation', a
   assert.equal(content(posted), 'Session posted.');
   assert.equal(posted.components.length, 1);
   assert.deepEqual(attempts[1], {
-    gameId: '25', gameName: 'Portal 2', heroUrl, playerLimit: 2, organizerId: user.id, startsAt,
+    gameId: '25', gameName: 'Portal 2', heroUrl, playerLimit: 2, organizerId: user.id, startsAt, endsAt: null,
   });
   const replay = await action(wizard, review, ':publish', 'button', null, 'review');
   assert.match(replay.content, /no longer active/);
@@ -275,13 +275,14 @@ test('a custom title can be published without a game lookup and previews the fal
       assert.match(content(limit), /Session: \*\*Friday Co-op\*\*/);
       let review;
       if (dm) {
-        await typed(wizard, '2', 'time');
-        review = await typed(wizard, 'tomorrow 20:00', 'review');
+        const time = await typed(wizard, '2', 'time');
+        const timeForm = await action(wizard, time, ':time', 'button', null, 'time');
+        review = await action(wizard, timeForm.custom_id, null, 'modal', { start: 'tomorrow 20:00', end: '22:00' }, 'time', 'review');
       } else {
         const limitForm = await action(wizard, limit, ':limit', 'button');
         const time = await action(wizard, limitForm.custom_id, null, 'modal', { players: '2' });
         const timeForm = await action(wizard, time, ':time', 'button');
-        review = await action(wizard, timeForm.custom_id, null, 'modal', { start: 'tomorrow 20:00' });
+        review = await action(wizard, timeForm.custom_id, null, 'modal', { start: 'tomorrow 20:00', end: '22:00' });
       }
 
       const card = review.components[0].toJSON();
@@ -293,6 +294,7 @@ test('a custom title can be published without a game lookup and previews the fal
       assert.equal(stored.gameName, gameName);
       assert.equal(stored.gameId, null);
       assert.equal(stored.heroUrl, null);
+      assert.equal(stored.endsAt, stored.startsAt + 2 * 3600000);
     });
   }
 });
@@ -362,15 +364,25 @@ test('German mode uses German menus, forms, validation, and preview when DMs are
   const time = await action(wizard, limitModal.custom_id, null, 'modal', { players: '0' });
   assert.match(content(time), /morgen um 20 Uhr.*\nZeitzone: \*\*UTC\*\*/);
   const timeModal = await action(wizard, time, ':time', 'button');
-  assert.deepEqual(timeModal.components.map(({ component }) => component.custom_id), ['start']);
+  assert.deepEqual(timeModal.components.map(({ component }) => [component.custom_id, component.required]), [
+    ['start', true], ['end', false],
+  ]);
   assert.match(timeModal.components[0].component.placeholder, /morgen um 20 Uhr/);
-  const review = await action(wizard, timeModal.custom_id, null, 'modal', { start: 'morgen um 20 Uhr' });
+  const start = '2090-01-02 20:00';
+  const invalidEnd = await action(wizard, timeModal.custom_id, null, 'modal', { start, end: '19:00' });
+  assert.match(content(invalidEnd), /Die Endzeit muss nach der Startzeit liegen/);
+  const review = await action(wizard, timeModal.custom_id, null, 'modal', { start, end: '22:00' });
   const card = review.components[0].toJSON();
   assert.equal(card.components[0].type, ComponentType.TextDisplay);
   assert.deepEqual(review.files, []);
   assert.ok(card.components.some(({ content }) => content?.includes('**1 zugesagt** · Unbegrenzt viele Plätze')));
+  assert.ok(card.components.some(({ content }) => content?.includes(`**Ende** <t:${Date.UTC(2090, 0, 2, 22) / 1000}:F>`)));
   assert.equal(component(review, ':publish').label, 'Termin veröffentlichen');
-  const cancelled = await action(wizard, review, ':cancel', 'button');
+  const editTimes = await action(wizard, review, ':time', 'button');
+  assert.deepEqual(editTimes.components.map(({ component }) => component.value), [start, '2090-01-02 22:00']);
+  const withoutEnd = await action(wizard, editTimes.custom_id, null, 'modal', { start, end: '' });
+  assert.ok(withoutEnd.components[0].toJSON().components.every(({ content }) => !content?.includes('**Ende**')));
+  const cancelled = await action(wizard, withoutEnd, ':cancel', 'button');
   assert.equal(content(cancelled), 'Die Terminerstellung wurde abgebrochen.');
   assert.equal(cancelled.components.length, 1);
 });

@@ -38,7 +38,8 @@ export function sessionCard(session: SessionDraft, people: Attendance[], locale:
   const availability = open === null ? copy.unlimited : open === 0 ? copy.full : formatMessage(locale, copy.open, { count: open });
   const confirmed = session.playerLimit === null ? `${occupied}` : `${occupied} / ${session.playerLimit}`;
   const start = session.startsAt / 1000;
-  const schedule = `**${copy.starts}** <t:${start}:F> · <t:${start}:R>`;
+  const schedule = [`**${copy.starts}** <t:${start}:F> · <t:${start}:R>`];
+  if (session.endsAt != null) schedule.push(`**${copy.ends}** <t:${session.endsAt / 1000}:F>`);
 
   const title = session.gameName.replace(/\s+/g, ' ').trim().slice(0, 256).toWellFormed();
   const card = new ContainerBuilder().setAccentColor(closed ? 0x80848e : 0x5865f2);
@@ -55,7 +56,7 @@ export function sessionCard(session: SessionDraft, people: Attendance[], locale:
   return card
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(heading))
     .addSeparatorComponents(new SeparatorBuilder())
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${schedule}\n${closed ? attendance : `${attendance} · ${availability}`}`))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${schedule.join('\n')}\n${closed ? attendance : `${attendance} · ${availability}`}`))
     .addSeparatorComponents(new SeparatorBuilder())
     .addTextDisplayComponents(...attendanceGroups.map(({ status, emoji }) => {
       const members = people.filter((person) => person.status === status);

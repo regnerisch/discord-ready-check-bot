@@ -49,7 +49,6 @@
     "limitRule": "Enter 0 for unlimited participants or a whole number of at least 2.",
     "limitLabel": "Participant limit",
     "limitExample": "0 for unlimited, or 2 or more",
-    "setStart": "Set the start time",
     "publishUnconfirmed": "I couldn’t confirm that the session was posted. Check the session channel before trying again.",
     "current": "**Current:** {answer}",
     "invalidStart": "Enter a valid start time.",
@@ -59,9 +58,9 @@
     "releaseYear": "Released in {year}",
     "searchGames": "Search games",
     "setLimit": "Set participant limit",
-    "setTime": "Set time",
+    "setTime": "Set times",
     "publish": "Publish session",
-    "editTime": "Edit time",
+    "editTime": "Edit times",
     "back": "Back",
     "cancel": "Cancel",
     "resultsTitle": "Choose a game from the search results.",
@@ -86,10 +85,13 @@
   "date": {
     "placeholder": "tomorrow 20:00 or YYYY-MM-DD HH:mm",
     "startLabel": "Start ({zone})",
+    "endLabel": "End time (optional)",
+    "endPlaceholder": "HH:mm on the start date or YYYY-MM-DD HH:mm",
     "help": "Try `tomorrow 20:00`, `Friday at 8pm`, or `YYYY-MM-DD HH:mm`.\nTime zone: **{zone}**",
     "invalid": "Enter an existing date and time in {zone}, such as `tomorrow 20:00` or `YYYY-MM-DD HH:mm`.",
     "ambiguous": "That time is ambiguous in {zone}. Choose a time outside the clock change.",
-    "past": "Start must be in the future."
+    "past": "Start must be in the future.",
+    "endBeforeStart": "The end time must be after the start time."
   },
   "card": {
     "closed": "Session started · Attendance closed",
@@ -98,6 +100,7 @@
     "open": "{count, plural, one {# spot open} other {# spots open}}",
     "confirmed": "{count} confirmed",
     "starts": "Starts",
+    "ends": "Ends",
     "artwork": "{title} artwork",
     "fallbackArtwork": "Calendar with a check mark",
     "hostedBy": "Hosted by <@{id}>",

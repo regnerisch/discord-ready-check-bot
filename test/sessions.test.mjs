@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { ComponentType, MessageFlags } from 'discord.js';
 import { formatMessage, getLocale, resolveLocale } from '../dist/i18n.js';
 import { sessionMessage } from '../dist/session-message.js';
-import { parseSessionStart } from '../dist/session-time.js';
+import { parseSessionEnd, parseSessionStart } from '../dist/session-time.js';
 import { Sessions } from '../dist/sessions.js';
 
 const now = Date.UTC(2027, 0, 1);
@@ -60,6 +60,17 @@ test('rejects invalid, incomplete, past, and ambiguous start times', () => {
   assert.throws(() => parseSessionStart('tomorrow 01:30', 'America/New_York', Date.UTC(2027, 10, 6, 18)), /ambiguous/);
 });
 
+test('accepts an optional end on the local start date or a later date', () => {
+  const start = Date.UTC(2027, 0, 1, 23);
+  const zone = 'Europe/Berlin';
+  assert.equal(parseSessionEnd(' ', zone, now, start), null);
+  assert.equal(parseSessionEnd('02:00', zone, now, start), Date.UTC(2027, 0, 2, 1));
+  assert.equal(parseSessionEnd('2027-01-03 02:00', zone, now, start), Date.UTC(2027, 0, 3, 1));
+  assert.throws(() => parseSessionEnd('00:00', zone, now, start), /after the start time/);
+  const clockChange = Date.UTC(2027, 2, 28, 0);
+  assert.throws(() => parseSessionEnd('02:30', zone, now, clockChange), /existing date and time/);
+});
+
 test('only one contender gets the final spot and changing or releasing it is consistent', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
   const path = join(directory, 'sessions.sqlite');
@@ -93,13 +104,14 @@ test('only one contender gets the final spot and changing or releasing it is con
   assert.deepEqual(first.changeAttendance(id, target, winner, 'going', now), { session });
 });
 
-test('preserves unlimited sessions, attendance, and button IDs across a restart', (t) => {
+test('preserves end times, unlimited sessions, attendance, and button IDs across a restart', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, 'sessions.sqlite');
   const first = new Sessions(path);
   const heroUrl = 'https://cdn2.steamgriddb.com/hero/portal.png';
-  const session = first.create({ ...sessionDraft, heroUrl, playerLimit: null }, target);
+  const endsAt = sessionDraft.startsAt + 3600000;
+  const session = first.create({ ...sessionDraft, heroUrl, playerLimit: null, endsAt }, target);
   for (const userId of ['100000000000000002', '100000000000000003', '100000000000000004']) {
     assert.deepEqual(first.changeAttendance(session.id, target, userId, 'going', now), { session });
   }
@@ -122,6 +134,7 @@ test('preserves unlimited sessions, attendance, and button IDs across a restart'
   const text = components.filter((item) => item.type === ComponentType.TextDisplay).map(({ content }) => content);
   assert.ok(text.some((content) => content.includes('**4 confirmed** · Unlimited spots')));
   assert.ok(text.some((content) => content.includes(`**Starts** <t:${session.startsAt / 1000}:F> · <t:${session.startsAt / 1000}:R>`)));
+  assert.ok(text.some((content) => content.includes(`**Ends** <t:${endsAt / 1000}:F>`)));
   assert.ok(text.some((content) => content.startsWith('**✅ Going (4)**')));
   assert.ok(components.at(-1).components.every(({ disabled }) => !disabled));
   assert.deepEqual(components.at(-1).components.map(({ custom_id }) => custom_id), [
@@ -131,7 +144,7 @@ test('preserves unlimited sessions, attendance, and button IDs across a restart'
   assert.equal(reopened.changeAttendance(session.id, target, '100000000000000003', 'leave', session.startsAt), 'closed');
 });
 
-test('older sessions keep their attendance when migrated to a configured server', (t) => {
+test('older sessions keep their end time and attendance when migrated to a configured server', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
   const path = join(directory, 'sessions.sqlite');
   const first = new Sessions(path);
@@ -144,7 +157,6 @@ test('older sessions keep their attendance when migrated to a configured server'
     ALTER TABLE sessions DROP COLUMN heroUrl;
     ALTER TABLE sessions DROP COLUMN guildId;
     ALTER TABLE sessions DROP COLUMN channelId;
-    ALTER TABLE sessions ADD COLUMN endsAt INTEGER CHECK (endsAt > startsAt);
   `);
   const legacyEnd = session.startsAt + 3600000;
   legacy.prepare('UPDATE sessions SET endsAt = ? WHERE id = ?').run(legacyEnd, session.id);
@@ -160,13 +172,13 @@ test('older sessions keep their attendance when migrated to a configured server'
     rmSync(directory, { recursive: true, force: true });
   });
   const stored = migrated.get(session.id, target);
-  assert.deepEqual(stored, session);
+  assert.deepEqual(stored, { ...session, endsAt: legacyEnd });
   const attendees = migrated.attendance(session.id);
   assert.deepEqual(attendees, [{ userId: '100000000000000002', status: 'going' }]);
   const card = sessionMessage(stored, attendees, 'en', false, now).components[0].toJSON();
   assert.equal(card.components[0].type, ComponentType.TextDisplay);
   assert.ok(card.components.some(({ content }) => content?.includes('**1 / 2 confirmed** · 1 spot open')));
-  assert.ok(card.components.every(({ content }) => !content?.includes('**Ends**')));
+  assert.ok(card.components.some(({ content }) => content?.includes(`**Ends** <t:${legacyEnd / 1000}:F>`)));
 
   const readOnly = new DatabaseSync(path, { readOnly: true });
   try {
@@ -174,6 +186,24 @@ test('older sessions keep their attendance when migrated to a configured server'
   } finally {
     readOnly.close();
   }
+});
+
+test('adds an optional end time to a database that had no end column', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'sessions.sqlite');
+  const first = new Sessions(path);
+  const session = first.create(sessionDraft, target);
+  first.close();
+
+  const previous = new DatabaseSync(path);
+  previous.exec('ALTER TABLE sessions DROP COLUMN endsAt');
+  previous.close();
+
+  const migrated = new Sessions(path);
+  t.after(() => migrated.close());
+  assert.equal(migrated.get(session.id, target).endsAt, null);
+  assert.throws(() => migrated.create({ ...sessionDraft, endsAt: session.startsAt }, target), /CHECK constraint failed/);
 });
 
 test('German session cards translate the roster and buttons without changing their IDs', () => {

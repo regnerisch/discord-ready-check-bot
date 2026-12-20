@@ -10,7 +10,7 @@ import { DateTime } from 'luxon';
 import { defaultLocale, formatMessage, getLocale } from './i18n.js';
 import type { Locale, Messages } from './i18n.js';
 import { fallbackArtworkFile, noMentions, sessionCard } from './session-message.js';
-import { parseSessionStart } from './session-time.js';
+import { parseSessionEnd, parseSessionStart } from './session-time.js';
 import type { GuildSettings, SessionDraft } from './sessions.js';
 import type { Game, SteamGridDb } from './steam-grid-db.js';
 
@@ -125,7 +125,7 @@ export class SessionWizard {
           notice = this.setLimit(draft, step.game, input);
           break;
         case 'time':
-          notice = this.setStart(draft, step, input, message.author.id);
+          notice = this.setSchedule(draft, step, input, '', message.author.id);
           break;
       }
       await this.advance(draft, previous, (payload) => message.reply(payload), notice ? undefined : answer, notice);
@@ -290,17 +290,20 @@ export class SessionWizard {
   ) {
     if (interaction.isButton() && action === 'time') {
       const { timeZone } = draft.target;
-      const currentStart = step.kind === 'review'
-        ? DateTime.fromMillis(step.session.startsAt, { zone: timeZone, locale: 'en-US' }).toFormat('yyyy-MM-dd HH:mm')
-        : '';
-      await interaction.showModal(modal(draft, 'session-start', draft.copy.wizard.setStart, [
-        field('start', this.format(draft, draft.copy.date.startLabel, { zone: timeZone }), draft.copy.date.placeholder, 80, currentStart),
+      const session = step.kind === 'review' ? step.session : undefined;
+      const formatTime = (value?: number | null) => value == null ? '' :
+        DateTime.fromMillis(value, { zone: timeZone, locale: 'en-US' }).toFormat('yyyy-MM-dd HH:mm');
+      const copy = draft.copy.date;
+      await interaction.showModal(modal(draft, 'session-start', draft.copy.wizard.setTime, [
+        field('start', this.format(draft, copy.startLabel, { zone: timeZone }), copy.placeholder, 80, formatTime(session?.startsAt)),
+        field('end', copy.endLabel, copy.endPlaceholder, 80, formatTime(session?.endsAt), false),
       ]));
     } else if (interaction.isModalSubmit() && action === 'session-start') {
       const start = interaction.fields.getTextInputValue('start').trim();
+      const end = interaction.fields.fields.has('end') ? interaction.fields.getTextInputValue('end') ?? '' : '';
       await interaction.deferUpdate();
       const previous = snapshot(draft);
-      const notice = this.setStart(draft, step, start, interaction.user.id);
+      const notice = this.setSchedule(draft, step, start, end, interaction.user.id);
       await this.advance(draft, previous, this.sender(draft, interaction), notice ? undefined : start, notice);
     } else if (interaction.isButton() && action === 'publish' && step.kind === 'review') {
       await interaction.deferUpdate();
@@ -353,15 +356,17 @@ export class SessionWizard {
     }
   }
 
-  private setStart(draft: WizardDraft, step: SchedulingStep, start: string, userId: string) {
+  private setSchedule(draft: WizardDraft, step: SchedulingStep, start: string, end: string, userId: string) {
     try {
       const { timeZone, locale } = draft.target;
-      const startsAt = parseSessionStart(start, timeZone, Date.now(), locale);
+      const now = Date.now();
+      const startsAt = parseSessionStart(start, timeZone, now, locale);
+      const endsAt = parseSessionEnd(end, timeZone, now, startsAt, locale);
       const session = step.kind === 'review' ? step.session : {
         gameId: step.game.id === null ? null : String(step.game.id), gameName: step.game.name.trim(), heroUrl: step.game.heroUrl,
         playerLimit: step.limit, organizerId: userId,
       };
-      draft.step = { kind: 'review', session: { ...session, startsAt } };
+      draft.step = { kind: 'review', session: { ...session, startsAt, endsAt } };
     } catch (error) {
       return error instanceof Error ? error.message : draft.copy.wizard.invalidStart;
     }
@@ -410,7 +415,7 @@ export class SessionWizard {
     } else if (step.kind === 'limit') {
       if (!draft.dm) controls.addComponents(button(draft, 'limit', copy.setLimit));
     } else if (step.kind === 'time') {
-      if (!draft.dm) controls.addComponents(button(draft, 'time', copy.setTime));
+      controls.addComponents(button(draft, 'time', copy.setTime));
     } else if (step.kind === 'review') {
       controls.addComponents(
         button(draft, 'publish', copy.publish, ButtonStyle.Success),
@@ -496,9 +501,9 @@ function modal(draft: WizardDraft, action: string, title: string, fields: LabelB
   return new ModalBuilder().setCustomId(id(draft, action)).setTitle(title).addLabelComponents(fields);
 }
 
-function field(name: string, label: string, placeholder: string, maxLength: number, value = ''): LabelBuilder {
+function field(name: string, label: string, placeholder: string, maxLength: number, value = '', required = true): LabelBuilder {
   const input = new TextInputBuilder().setCustomId(name).setStyle(TextInputStyle.Short)
-    .setPlaceholder(placeholder).setMaxLength(maxLength).setRequired(true);
+    .setPlaceholder(placeholder).setMaxLength(maxLength).setRequired(required);
   if (value) input.setValue(value);
   return new LabelBuilder().setLabel(label.slice(0, 45)).setTextInputComponent(input);
 }

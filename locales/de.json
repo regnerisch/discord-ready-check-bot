@@ -49,7 +49,6 @@
     "limitRule": "Gib 0 für unbegrenzt oder eine ganze Zahl ab 2 ein.",
     "limitLabel": "Teilnehmerlimit",
     "limitExample": "0 für unbegrenzt oder 2 und mehr",
-    "setStart": "Startzeit festlegen",
     "publishUnconfirmed": "Ich konnte nicht bestätigen, dass der Termin veröffentlicht wurde. Prüfe den Terminkanal, bevor du es erneut versuchst.",
     "current": "**Aktuell:** {answer}",
     "invalidStart": "Gib eine gültige Startzeit ein.",
@@ -59,9 +58,9 @@
     "releaseYear": "Erschienen {year}",
     "searchGames": "Spiel suchen",
     "setLimit": "Teilnehmerlimit festlegen",
-    "setTime": "Startzeit festlegen",
+    "setTime": "Zeiten festlegen",
     "publish": "Termin veröffentlichen",
-    "editTime": "Startzeit ändern",
+    "editTime": "Zeiten ändern",
     "back": "Zurück",
     "cancel": "Abbrechen",
     "resultsTitle": "Wähle ein Spiel aus den Suchergebnissen.",
@@ -86,10 +85,13 @@
   "date": {
     "placeholder": "morgen um 20 Uhr oder YYYY-MM-DD HH:mm",
     "startLabel": "Startzeit ({zone})",
+    "endLabel": "Endzeit (optional)",
+    "endPlaceholder": "HH:mm am Starttag oder YYYY-MM-DD HH:mm",
     "help": "Versuche `morgen um 20 Uhr`, `Freitag um 20 Uhr` oder `YYYY-MM-DD HH:mm`.\nZeitzone: **{zone}**",
     "invalid": "Gib ein gültiges Datum mit Uhrzeit in {zone} ein, etwa `morgen um 20 Uhr` oder `YYYY-MM-DD HH:mm`.",
     "ambiguous": "Diese Uhrzeit ist in {zone} wegen der Zeitumstellung mehrdeutig. Wähle eine andere Uhrzeit.",
-    "past": "Die Startzeit muss in der Zukunft liegen."
+    "past": "Die Startzeit muss in der Zukunft liegen.",
+    "endBeforeStart": "Die Endzeit muss nach der Startzeit liegen."
   },
   "card": {
     "closed": "Termin gestartet · Anmeldung geschlossen",
@@ -98,6 +100,7 @@
     "open": "{count, plural, one {# freier Platz} other {# freie Plätze}}",
     "confirmed": "{count} zugesagt",
     "starts": "Beginn",
+    "ends": "Ende",
     "artwork": "Spielgrafik zu {title}",
     "fallbackArtwork": "Kalender mit Häkchen",
     "hostedBy": "Organisiert von <@{id}>",

@@ -12,10 +12,11 @@ export type SessionDraft = {
   heroUrl: string | null;
   organizerId: string;
   startsAt: number;
+  endsAt?: number | null;
   playerLimit: number | null;
 };
 
-export type Session = SessionDraft & SessionTarget & { id: number };
+export type Session = SessionDraft & SessionTarget & { id: number; endsAt: number | null };
 export type SessionPost = Session & { messageId: string; showFallback: boolean };
 export type AttendanceStatus = 'going' | 'late' | 'maybe';
 export type AttendanceAction = AttendanceStatus | 'leave';
@@ -52,6 +53,7 @@ export class Sessions {
           heroUrl TEXT,
           organizerId TEXT NOT NULL,
           startsAt INTEGER NOT NULL,
+          endsAt INTEGER CHECK (endsAt > startsAt),
           playerLimit INTEGER CHECK (playerLimit >= 2)
         ) STRICT;
 
@@ -71,6 +73,9 @@ export class Sessions {
       const columns = this.db.prepare('PRAGMA table_info(sessions)').all();
       for (const name of ['heroUrl', 'guildId', 'channelId']) {
         if (!columns.some((column) => column.name === name)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${name} TEXT`);
+      }
+      if (!columns.some((column) => column.name === 'endsAt')) {
+        this.db.exec('ALTER TABLE sessions ADD COLUMN endsAt INTEGER CHECK (endsAt > startsAt)');
       }
       if (legacyGuild) {
         this.db.prepare(`
@@ -103,20 +108,21 @@ export class Sessions {
   }
 
   create(draft: SessionDraft, { guildId, channelId }: SessionTarget): Session {
+    const endsAt = draft.endsAt ?? null;
     return this.transaction(() => {
       const inserted = this.db.prepare(`
-        INSERT INTO sessions (guildId, channelId, gameId, gameName, heroUrl, organizerId, startsAt, playerLimit)
-        VALUES (?, ?, COALESCE(?, ''), ?, ?, ?, ?, ?)
-      `).run(guildId, channelId, draft.gameId, draft.gameName, draft.heroUrl, draft.organizerId, draft.startsAt, draft.playerLimit);
+        INSERT INTO sessions (guildId, channelId, gameId, gameName, heroUrl, organizerId, startsAt, endsAt, playerLimit)
+        VALUES (?, ?, COALESCE(?, ''), ?, ?, ?, ?, ?, ?)
+      `).run(guildId, channelId, draft.gameId, draft.gameName, draft.heroUrl, draft.organizerId, draft.startsAt, endsAt, draft.playerLimit);
       const id = Number(inserted.lastInsertRowid);
       this.db.prepare(`INSERT INTO attendance (sessionId, userId, status) VALUES (?, ?, 'going')`).run(id, draft.organizerId);
-      return { id, guildId, channelId, ...draft };
+      return { id, guildId, channelId, ...draft, endsAt };
     });
   }
 
   get(id: number, { guildId, channelId }: SessionTarget): Session | undefined {
     const session = this.db.prepare(`
-      SELECT id, guildId, channelId, NULLIF(gameId, '') AS gameId, gameName, heroUrl, organizerId, startsAt, playerLimit
+      SELECT id, guildId, channelId, NULLIF(gameId, '') AS gameId, gameName, heroUrl, organizerId, startsAt, endsAt, playerLimit
       FROM sessions WHERE id = ? AND guildId = ? AND channelId = ?
     `).get(id, guildId, channelId) as Session | undefined;
     return session && { ...session };
@@ -148,7 +154,7 @@ export class Sessions {
   dueSessionClosures(now: number): SessionPost[] {
     const posts = this.db.prepare(`
       SELECT id, guildId, channelId, NULLIF(gameId, '') AS gameId, gameName, heroUrl, organizerId,
-             startsAt, playerLimit, messageId, showFallback
+             startsAt, endsAt, playerLimit, messageId, showFallback
       FROM pending_session_closures JOIN sessions ON sessions.id = pending_session_closures.sessionId
       WHERE startsAt <= ? ORDER BY startsAt
     `).all(now) as (Omit<SessionPost, 'showFallback'> & { showFallback: number })[];
