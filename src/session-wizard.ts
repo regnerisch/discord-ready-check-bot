@@ -288,23 +288,35 @@ export class SessionWizard {
   private async schedule(
     interaction: WizardInteraction, action: string, draft: WizardDraft, step: SchedulingStep,
   ) {
-    if (interaction.isButton() && action === 'time') {
-      const { timeZone } = draft.target;
-      const session = step.kind === 'review' ? step.session : undefined;
-      const formatTime = (value?: number | null) => value == null ? '' :
-        DateTime.fromMillis(value, { zone: timeZone, locale: 'en-US' }).toFormat('yyyy-MM-dd HH:mm');
-      const copy = draft.copy.date;
-      await interaction.showModal(modal(draft, 'session-start', draft.copy.wizard.setTime, [
-        field('start', this.format(draft, copy.startLabel, { zone: timeZone }), copy.placeholder, 80, formatTime(session?.startsAt)),
-        field('end', copy.endLabel, copy.endPlaceholder, 80, formatTime(session?.endsAt), false),
-      ]));
-    } else if (interaction.isModalSubmit() && action === 'session-start') {
-      const start = interaction.fields.getTextInputValue('start').trim();
-      const end = interaction.fields.fields.has('end') ? interaction.fields.getTextInputValue('end') ?? '' : '';
+    const { timeZone } = draft.target;
+    const session = step.kind === 'review' ? step.session : undefined;
+    const editStart = session !== undefined && action === 'edit-start';
+    const editEnd = session !== undefined && action === 'edit-end';
+    const formatTime = (value?: number | null) => value == null ? '' :
+      DateTime.fromMillis(value, { zone: timeZone, locale: 'en-US' }).toFormat('yyyy-MM-dd HH:mm');
+
+    if (interaction.isButton() && ((step.kind === 'time' && action === 'time') || editStart || editEnd)) {
+      const { date, wizard } = draft.copy;
+      const fields: LabelBuilder[] = [];
+      if (!editEnd) {
+        const label = this.format(draft, date.startLabel, { zone: timeZone });
+        fields.push(field('start', label, date.placeholder, 80, formatTime(session?.startsAt)));
+      }
+      if (!editStart) {
+        fields.push(field('end', date.endLabel, date.endPlaceholder, 80, formatTime(session?.endsAt), false));
+      }
+      const endTitle = session?.endsAt == null ? wizard.addEnd : wizard.editEnd;
+      const title = editStart ? wizard.editStart : editEnd ? endTitle : wizard.setTime;
+      await interaction.showModal(modal(draft, action === 'time' ? 'session-start' : action, title, fields));
+    } else if (interaction.isModalSubmit() && ((step.kind === 'time' && action === 'session-start') || editStart || editEnd)) {
+      const start = editEnd ? formatTime(session?.startsAt) : interaction.fields.getTextInputValue('start').trim();
+      let end = '';
+      if (editStart) end = formatTime(session?.endsAt);
+      else if (interaction.fields.fields.has('end')) end = interaction.fields.getTextInputValue('end') ?? '';
       await interaction.deferUpdate();
       const previous = snapshot(draft);
       const notice = this.setSchedule(draft, step, start, end, interaction.user.id);
-      await this.advance(draft, previous, this.sender(draft, interaction), notice ? undefined : start, notice);
+      await this.advance(draft, previous, this.sender(draft, interaction), notice ? undefined : (editEnd ? end : start), notice);
     } else if (interaction.isButton() && action === 'publish' && step.kind === 'review') {
       await interaction.deferUpdate();
       let result: PublishResult;
@@ -419,7 +431,8 @@ export class SessionWizard {
     } else if (step.kind === 'review') {
       controls.addComponents(
         button(draft, 'publish', copy.publish, ButtonStyle.Success),
-        button(draft, 'time', copy.editTime, ButtonStyle.Secondary),
+        button(draft, 'edit-start', copy.editStart, ButtonStyle.Secondary),
+        button(draft, 'edit-end', step.session.endsAt == null ? copy.addEnd : copy.editEnd, ButtonStyle.Secondary),
       );
     }
 

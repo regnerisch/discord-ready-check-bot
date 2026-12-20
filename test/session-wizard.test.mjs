@@ -332,11 +332,14 @@ test('switching servers keeps DM answers and the published session tied to the m
   await typed(wizard, '2', 'time');
   const review = await typed(wizard, '2090-01-02 20:00', 'review');
   assert.match(content(review), /Second server/);
-  await action(wizard, review, ':publish', 'button', null, 'review');
+  const addEnd = await action(wizard, review, ':edit-end', 'button', null, 'review');
+  const updated = await action(wizard, addEnd.custom_id, null, 'modal', { end: '22:00' }, 'review', 'with-end');
+  await action(wizard, updated, ':publish', 'button', null, 'with-end');
   assert.equal(published.length, 1);
   assert.equal(published[0].destination.guildId, other.guildId);
   assert.equal(published[0].destination.channelId, other.channelId);
   assert.equal(published[0].draft.startsAt, Date.UTC(2090, 0, 2, 19));
+  assert.equal(published[0].draft.endsAt, Date.UTC(2090, 0, 2, 21));
 });
 
 test('German mode uses German menus, forms, validation, and preview when DMs are blocked', async () => {
@@ -369,19 +372,34 @@ test('German mode uses German menus, forms, validation, and preview when DMs are
   ]);
   assert.match(timeModal.components[0].component.placeholder, /morgen um 20 Uhr/);
   const start = '2090-01-02 20:00';
-  const invalidEnd = await action(wizard, timeModal.custom_id, null, 'modal', { start, end: '19:00' });
+  const review = await action(wizard, timeModal.custom_id, null, 'modal', { start });
+  assert.equal(component(review, ':time'), undefined);
+  assert.equal(component(review, ':edit-start').label, 'Startzeit ändern');
+  assert.equal(component(review, ':edit-end').label, 'Endzeit hinzufügen');
+  const addEnd = await action(wizard, review, ':edit-end', 'button');
+  assert.deepEqual(addEnd.components.map(({ component }) => [component.custom_id, component.value]), [['end', undefined]]);
+  const invalidEnd = await action(wizard, addEnd.custom_id, null, 'modal', { end: '19:00' });
   assert.match(content(invalidEnd), /Die Endzeit muss nach der Startzeit liegen/);
-  const review = await action(wizard, timeModal.custom_id, null, 'modal', { start, end: '22:00' });
-  const card = review.components[0].toJSON();
+  const withEnd = await action(wizard, addEnd.custom_id, null, 'modal', { end: '22:00' });
+  const card = withEnd.components[0].toJSON();
   assert.equal(card.components[0].type, ComponentType.TextDisplay);
-  assert.deepEqual(review.files, []);
+  assert.deepEqual(withEnd.files, []);
   assert.ok(card.components.some(({ content }) => content?.includes('**1 zugesagt** · Unbegrenzt viele Plätze')));
   assert.ok(card.components.some(({ content }) => content?.includes(`**Ende** <t:${Date.UTC(2090, 0, 2, 22) / 1000}:F>`)));
-  assert.equal(component(review, ':publish').label, 'Termin veröffentlichen');
-  const editTimes = await action(wizard, review, ':time', 'button');
-  assert.deepEqual(editTimes.components.map(({ component }) => component.value), [start, '2090-01-02 22:00']);
-  const withoutEnd = await action(wizard, editTimes.custom_id, null, 'modal', { start, end: '' });
+  assert.equal(component(withEnd, ':publish').label, 'Termin veröffentlichen');
+  assert.equal(component(withEnd, ':edit-end').label, 'Endzeit ändern');
+  const editStart = await action(wizard, withEnd, ':edit-start', 'button');
+  assert.deepEqual(editStart.components.map(({ component }) => [component.custom_id, component.value]), [['start', start]]);
+  const invalidStart = await action(wizard, editStart.custom_id, null, 'modal', { start: '2090-01-02 23:00' });
+  assert.match(content(invalidStart), /Die Endzeit muss nach der Startzeit liegen/);
+  const movedStart = await action(wizard, editStart.custom_id, null, 'modal', { start: '2090-01-02 21:00' });
+  const editEnd = await action(wizard, movedStart, ':edit-end', 'button');
+  assert.deepEqual(editEnd.components.map(({ component }) => [component.custom_id, component.value]), [['end', '2090-01-02 22:00']]);
+  const withoutEnd = await action(wizard, editEnd.custom_id, null, 'modal', { end: '' });
   assert.ok(withoutEnd.components[0].toJSON().components.every(({ content }) => !content?.includes('**Ende**')));
+  assert.ok(withoutEnd.components[0].toJSON().components.some(({ content }) =>
+    content?.includes(`**Beginn** <t:${Date.UTC(2090, 0, 2, 21) / 1000}:F>`)));
+  assert.equal(component(withoutEnd, ':edit-end').label, 'Endzeit hinzufügen');
   const cancelled = await action(wizard, withoutEnd, ':cancel', 'button');
   assert.equal(content(cancelled), 'Die Terminerstellung wurde abgebrochen.');
   assert.equal(cancelled.components.length, 1);
