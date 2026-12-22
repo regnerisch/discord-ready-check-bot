@@ -7,10 +7,11 @@
       "channel": "Textkanal für veröffentlichte Termine",
       "language": "Sprache für Bot-Nachrichten und Datumseingaben",
       "timeZone": "IANA-Zeitzone wie UTC oder Europe/Berlin",
+      "autoDeleteMinutes": "Minuten bis zur Löschung nach Terminende oder -start (0 = deaktiviert)",
       "required": "ReadyCheck muss noch eingerichtet werden. Bitte jemanden mit der Berechtigung „Server verwalten“, `/setup` auszuführen.",
       "forbidden": "Für `/setup` brauchst du die Berechtigung „Server verwalten“.",
       "invalidTimeZone": "Gib eine IANA-Zeitzone wie `UTC` oder `Europe/Berlin` ein.",
-      "saved": "ReadyCheck ist eingerichtet. Termine erscheinen in <#{channelId}>. Die Zeitzone ist **{timeZone}**. Mit `/create` erstellst du einen Termin."
+      "saved": "ReadyCheck ist eingerichtet. Termine erscheinen in <#{channelId}>. Die Zeitzone ist **{timeZone}**. {autoDeleteMinutes, plural, =0 {Die automatische Löschung ist deaktiviert.} one {Terminkarten werden nach # Minute automatisch gelöscht.} other {Terminkarten werden nach # Minuten automatisch gelöscht.}} Mit `/create` erstellst du einen Termin."
     },
     "posted": "Termin veröffentlicht. {url}",
     "channelAccess": "Ich kann in <#{channelId}> nichts veröffentlichen. Bitte gib ReadyCheck im Terminkanal die Berechtigungen „Kanal ansehen“, „Nachrichten senden“ und „Links einbetten“.",

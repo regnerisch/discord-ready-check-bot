@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import {
-  ApplicationCommandType, ApplicationIntegrationType, ChannelType, Collection, DiscordAPIError, Events, InteractionContextType,
+  ApplicationCommandOptionType, ApplicationCommandType, ApplicationIntegrationType, ChannelType, Collection, DiscordAPIError, Events, InteractionContextType,
   MessageFlags, PermissionFlagsBits,
 } from 'discord.js';
 import { Bot } from '../dist/bot.js';
@@ -48,8 +48,11 @@ test('registers global server commands and removes superseded commands only from
   assert.deepEqual(create.options, []);
   assert.equal(setup.name, 'setup');
   assert.equal(setup.default_member_permissions, String(PermissionFlagsBits.ManageGuild));
-  assert.deepEqual(setup.options.map(({ name }) => name), ['channel', 'language', 'timezone']);
+  assert.deepEqual(setup.options.map(({ name }) => name), ['channel', 'language', 'timezone', 'auto-delete-minutes']);
   assert.deepEqual(setup.options[0].channel_types, [ChannelType.GuildText]);
+  assert.equal(setup.options[3].type, ApplicationCommandOptionType.Integer);
+  assert.equal(setup.options[3].min_value, 0);
+  assert.ok(setup.options[3].description_localizations.de);
   assert.deepEqual(deletions, ['/applications/100/guilds/200/commands/301', '/applications/100/guilds/200/commands/302']);
 });
 
@@ -80,7 +83,9 @@ test('setup checks permissions and isolates the settings and publication channel
     },
   }, config, sessions);
 
-  async function slash(guildId, commandName, { canManage = true, channelId, language = null, timezone = null } = {}) {
+  async function slash(guildId, commandName, {
+    canManage = true, channelId, language = null, timezone = null, autoDeleteMinutes = null,
+  } = {}) {
     let response;
     await bot.handle({
       guildId,
@@ -91,7 +96,11 @@ test('setup checks permissions and isolates the settings and publication channel
       isModalSubmit: () => false,
       isChatInputCommand: () => true,
       memberPermissions: { has: () => canManage },
-      options: { getString: (name) => ({ language, timezone })[name], getChannel: () => ({ id: channelId }) },
+      options: {
+        getString: (name) => ({ language, timezone })[name],
+        getInteger: (name) => name === 'auto-delete-minutes' ? autoDeleteMinutes : null,
+        getChannel: () => ({ id: channelId }),
+      },
       async deferReply() {},
       async reply(message) { response = message.content; },
       async editReply(message) { response = typeof message === 'string' ? message : message.content; },
@@ -105,15 +114,19 @@ test('setup checks permissions and isolates the settings and publication channel
   assert.match(await slash('200', 'setup', { channelId: '211' }), /text channel on this server/);
   assert.match(await slash('200', 'setup', { channelId: '201', timezone: 'unknown' }), /IANA time zone/);
 
-  assert.match(await slash('200', 'setup', { channelId: '201' }), /ReadyCheck is set up/);
+  assert.match(await slash('200', 'setup', { channelId: '201' }), /Automatic deletion is disabled/);
   assert.match(await slash('210', 'setup', { channelId: '212' }), /can’t post/);
   assert.match(await slash('210', 'setup', { channelId: '213' }), /can’t post/);
   assert.equal(sessions.guildSettings('210'), undefined);
-  assert.match(await slash('210', 'setup', { channelId: '211', language: 'de', timezone: 'Europe/Berlin' }), /ReadyCheck ist eingerichtet/);
+  assert.match(await slash('210', 'setup', {
+    channelId: '211', language: 'de', timezone: 'Europe/Berlin', autoDeleteMinutes: 15,
+  }), /nach 15 Minuten automatisch gelöscht/);
+  assert.match(await slash('210', 'setup', { channelId: '211' }), /nach 15 Minuten automatisch gelöscht/);
+  assert.match(await slash('210', 'setup', { channelId: '211', autoDeleteMinutes: 0 }), /automatische Löschung ist deaktiviert/);
   const first = sessions.guildSettings('200');
   const second = sessions.guildSettings('210');
-  assert.deepEqual(first, { guildId: '200', channelId: '201', locale: 'en', timeZone: 'UTC' });
-  assert.deepEqual(second, { guildId: '210', channelId: '211', locale: 'de', timeZone: 'Europe/Berlin' });
+  assert.deepEqual(first, { guildId: '200', channelId: '201', locale: 'en', timeZone: 'UTC', autoDeleteMinutes: 0 });
+  assert.deepEqual(second, { guildId: '210', channelId: '211', locale: 'de', timeZone: 'Europe/Berlin', autoDeleteMinutes: 0 });
 
   const draft = { gameId: null, gameName: 'Co-op', heroUrl: null, organizerId: '500', startsAt: Date.now() + 120000, playerLimit: 2 };
   assert.match((await bot.publishSession(draft, first)).content, /Session posted/);
@@ -121,7 +134,7 @@ test('setup checks permissions and isolates the settings and publication channel
   assert.deepEqual(sent.map(({ channelId }) => channelId), ['201', '211']);
   assert.deepEqual(sent[0].payload.files, []);
   const artwork = sent[1].payload.files[0];
-  assert.equal(sessions.nextSessionClosure(), draft.startsAt);
+  assert.equal(sessions.nextSessionPostAction(), draft.startsAt);
   assert.equal(artwork.name, 'session-artwork.png');
   assert.equal((await readFile(artwork.attachment)).subarray(1, 4).toString(), 'PNG');
   assert.equal(sent[1].payload.components[0].toJSON().components[0].items[0].media.url, `attachment://${artwork.name}`);
@@ -209,7 +222,7 @@ test('refreshes overdue and upcoming posts after startup and retries failed edit
   t.mock.timers.tick(1);
   await setImmediate();
   assert.deepEqual(edits.map(({ id }) => id), ['300']);
-  assert.equal(sessions.nextSessionClosure(), upcoming.startsAt);
+  assert.equal(sessions.nextSessionPostAction(), upcoming.startsAt);
   const { message } = edits[0];
   const { accent_color, components } = message.components[0].toJSON();
   assert.equal(accent_color, 0x80848e);
@@ -222,10 +235,78 @@ test('refreshes overdue and upcoming posts after startup and retries failed edit
   t.mock.timers.tick(999);
   await setImmediate();
   assert.equal(failUpcoming, false);
-  assert.equal(sessions.nextSessionClosure(), upcoming.startsAt);
+  assert.equal(sessions.nextSessionPostAction(), upcoming.startsAt);
 
   t.mock.timers.tick(30_000);
   await setImmediate();
   assert.deepEqual(edits.map(({ id }) => id), ['300', '301']);
-  assert.equal(sessions.nextSessionClosure(), null);
+  assert.equal(sessions.nextSessionPostAction(), null);
+});
+
+test('deletes cards after the end or start time and retries temporary deletion failures', async (t) => {
+  const now = Date.UTC(2027, 0, 1);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
+  const sessions = new Sessions(':memory:');
+  t.after(() => sessions.close());
+  const disabled = { ...legacyGuild, guildId: '210', channelId: '211' };
+  sessions.saveGuildSettings({ ...legacyGuild, autoDeleteMinutes: 1 });
+  sessions.saveGuildSettings(disabled);
+  const draft = { gameId: null, gameName: 'Co-op', heroUrl: null, organizerId: '500', startsAt: now - 1000, playerLimit: 2 };
+  const startOnly = sessions.create(draft, legacyGuild);
+  const withEnd = sessions.create({ ...draft, endsAt: now + 1000 }, legacyGuild);
+  const keep = sessions.create(draft, disabled);
+  sessions.trackSessionPost(startOnly.id, '300', false);
+  sessions.trackSessionPost(withEnd.id, '301', false);
+  sessions.trackSessionPost(keep.id, '302', false);
+
+  const edits = [];
+  const deletes = [];
+  let failDelete = true;
+  const client = {
+    on() {},
+    once(_event, ready) { this.ready = ready; },
+    async login() { this.ready({ user: { tag: 'ReadyCheck' } }); },
+    rest: { setToken() { return this; }, async post() {} },
+    channels: {
+      async fetch(id) {
+        return {
+          type: ChannelType.GuildText,
+          guildId: id === legacyGuild.channelId ? legacyGuild.guildId : disabled.guildId,
+          messages: {
+            async edit(messageId) { edits.push(messageId); },
+            async delete(messageId) {
+              if (messageId === '301' && failDelete) {
+                failDelete = false;
+                throw new Error('Temporary deletion failure');
+              }
+              deletes.push(messageId);
+            },
+          },
+        };
+      },
+    },
+  };
+  await new Bot(client, config, sessions).start();
+
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.deepEqual(edits.sort(), ['300', '301', '302']);
+  assert.deepEqual(deletes, []);
+  assert.equal(sessions.nextSessionPostAction(), now + 59_000);
+
+  t.mock.timers.tick(58_999);
+  await setImmediate();
+  assert.deepEqual(deletes, ['300']);
+  assert.equal(sessions.nextSessionPostAction(), now + 61_000);
+
+  t.mock.timers.tick(2000);
+  await setImmediate();
+  assert.equal(failDelete, false);
+  assert.deepEqual(deletes, ['300']);
+
+  t.mock.timers.tick(30_000);
+  await setImmediate();
+  assert.deepEqual(deletes, ['300', '301']);
+  assert.equal(sessions.nextSessionPostAction(), null);
+  assert.deepEqual(sessions.get(withEnd.id, legacyGuild), withEnd);
 });

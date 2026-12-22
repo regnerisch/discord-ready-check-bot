@@ -10,6 +10,8 @@ ReadyCheck schedules game sessions and community events on Discord. Each server 
 
 Run `/setup` again to change the server settings. Sessions already posted keep their original channel. Each member can have one active draft at a time across servers.
 
+Set `auto-delete-minutes` in `/setup` to automatically remove session cards from Discord. The delay starts at the session end time, or at the start time if no end time is set. The default is `0` (disabled). Omitting the option keeps the current value. Changes also apply to existing cards whose message IDs are still tracked by the bot.
+
 ## Configure your own Discord application
 
 1. Install Docker with Docker Compose and copy `.env.example` to `.env` in your deployment directory.

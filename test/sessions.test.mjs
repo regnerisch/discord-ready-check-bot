@@ -122,9 +122,9 @@ test('preserves end times, unlimited sessions, attendance, and button IDs across
   t.after(() => reopened.close());
   const storedSession = reopened.get(session.id, target);
   assert.deepEqual(storedSession, session);
-  assert.deepEqual(reopened.dueSessionClosures(now), []);
-  assert.deepEqual(reopened.dueSessionClosures(session.startsAt), [
-    { ...session, messageId: '100000000000000007', showFallback: false },
+  assert.deepEqual(reopened.dueSessionPostActions(now), []);
+  assert.deepEqual(reopened.dueSessionPostActions(session.startsAt), [
+    { ...session, messageId: '100000000000000007', showFallback: false, action: 'close' },
   ]);
   const payload = sessionMessage(storedSession, reopened.attendance(session.id), 'en', false, now);
   const { components } = payload.components[0].toJSON();
@@ -166,7 +166,7 @@ test('older sessions keep their end time and attendance when migrated to a confi
   assert.throws(() => new Sessions(path), /migrate the existing single-server database/);
   const legacyGuild = { ...target, locale: 'de', timeZone: 'Europe/Berlin' };
   const migrated = new Sessions(path, legacyGuild);
-  assert.deepEqual(migrated.guildSettings(target.guildId), legacyGuild);
+  assert.deepEqual(migrated.guildSettings(target.guildId), { ...legacyGuild, autoDeleteMinutes: 0 });
   t.after(() => {
     migrated.close();
     rmSync(directory, { recursive: true, force: true });
@@ -204,6 +204,58 @@ test('adds an optional end time to a database that had no end column', (t) => {
   t.after(() => migrated.close());
   assert.equal(migrated.get(session.id, target).endsAt, null);
   assert.throws(() => migrated.create({ ...sessionDraft, endsAt: session.startsAt }, target), /CHECK constraint failed/);
+});
+
+test('migrates pending closures and keeps closed cards available for deletion across restarts', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'ready-check-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'sessions.sqlite');
+  const settings = { ...target, locale: 'en', timeZone: 'UTC' };
+  const first = new Sessions(path);
+  first.saveGuildSettings(settings);
+  const session = first.create(sessionDraft, target);
+  first.trackSessionPost(session.id, '300', false);
+  first.close();
+
+  const previous = new DatabaseSync(path);
+  previous.exec(`
+    ALTER TABLE guild_settings DROP COLUMN autoDeleteMinutes;
+    ALTER TABLE session_posts DROP COLUMN closed;
+    ALTER TABLE session_posts RENAME TO pending_session_closures;
+  `);
+  previous.close();
+
+  const migrated = new Sessions(path);
+  assert.deepEqual(migrated.guildSettings(target.guildId), { ...settings, autoDeleteMinutes: 0 });
+  assert.equal(migrated.nextSessionPostAction(), session.startsAt);
+  migrated.finishSessionClosure(session.id);
+  assert.equal(migrated.nextSessionPostAction(), null);
+  migrated.saveGuildSettings({ ...settings, autoDeleteMinutes: 2 });
+  migrated.close();
+
+  const withReminderSettings = new DatabaseSync(path);
+  withReminderSettings.exec(`
+    ALTER TABLE guild_settings ADD COLUMN reminderMinutes INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE session_posts ADD COLUMN reminderCursor TEXT DEFAULT '';
+    UPDATE guild_settings SET reminderMinutes = 15;
+  `);
+  withReminderSettings.close();
+
+  const reopened = new Sessions(path);
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.guildSettings(target.guildId), { ...settings, autoDeleteMinutes: 2 });
+  const deleteAt = session.startsAt + 120_000;
+  assert.equal(reopened.nextSessionPostAction(), deleteAt);
+  assert.deepEqual(reopened.dueSessionPostActions(deleteAt - 1), []);
+  assert.deepEqual(reopened.dueSessionPostActions(deleteAt), [
+    { ...session, messageId: '300', showFallback: false, action: 'delete' },
+  ]);
+  reopened.saveGuildSettings({ ...settings, autoDeleteMinutes: 0 });
+  assert.equal(reopened.nextSessionPostAction(), null);
+
+  const upcoming = reopened.create(sessionDraft, target);
+  reopened.trackSessionPost(upcoming.id, '301', false);
+  assert.equal(reopened.nextSessionPostAction(), upcoming.startsAt);
 });
 
 test('German session cards translate the roster and buttons without changing their IDs', () => {

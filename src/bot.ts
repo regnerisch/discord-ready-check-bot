@@ -12,6 +12,7 @@ import type { Locale } from './i18n.js';
 import { fallbackArtworkFile, noMentions, sessionMessage } from './session-message.js';
 import { SessionWizard } from './session-wizard.js';
 import type { PublishResult } from './session-wizard.js';
+import { maxAutoDeleteMinutes } from './sessions.js';
 import type { AttendanceAction, GuildSettings, SessionDraft, Sessions, SessionTarget } from './sessions.js';
 import type { SteamGridDb } from './steam-grid-db.js';
 
@@ -21,7 +22,7 @@ const setupCommandName = 'setup';
 const oldGuildCommands = [commandName, 'ready-up', 'start', 'game-session'];
 const attendanceButton = /^session:(\d+):(going|late|maybe|leave)$/;
 const channelPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
-const closureRetryDelay = 30_000;
+const postRetryDelay = 30_000;
 
 function commands() {
   const en = getLocale(defaultLocale).messages.bot;
@@ -46,7 +47,10 @@ function commands() {
       .setDescription(en.setup.language).setDescriptionLocalization(DiscordLocale.German, de.setup.language)
       .addChoices(...availableLocales.map((value) => ({ name: new Intl.DisplayNames([value], { type: 'language' }).of(value) ?? value, value }))))
     .addStringOption((option) => option.setName('timezone')
-      .setDescription(en.setup.timeZone).setDescriptionLocalization(DiscordLocale.German, de.setup.timeZone));
+      .setDescription(en.setup.timeZone).setDescriptionLocalization(DiscordLocale.German, de.setup.timeZone))
+    .addIntegerOption((option) => option.setName('auto-delete-minutes')
+      .setDescription(en.setup.autoDeleteMinutes).setDescriptionLocalization(DiscordLocale.German, de.setup.autoDeleteMinutes)
+      .setMinValue(0).setMaxValue(maxAutoDeleteMinutes));
   return [create, setup];
 }
 
@@ -60,8 +64,8 @@ export function logError(context: string, error: unknown) {
 export class Bot {
   private readonly updates = new Map<number, Promise<void>>();
   private readonly wizard: SessionWizard;
-  private closureTimer?: NodeJS.Timeout;
-  private closingSessions = false;
+  private postTimer?: NodeJS.Timeout;
+  private processingPosts = false;
 
   constructor(
     private readonly client: Client,
@@ -82,7 +86,7 @@ export class Bot {
 
     this.client.once(Events.ClientReady, (readyClient) => {
       console.log(`Ready as ${readyClient.user.tag}.`);
-      this.scheduleSessionClosures();
+      this.scheduleSessionPosts();
     });
 
     await this.registerCommands();
@@ -174,8 +178,15 @@ export class Bot {
       return;
     }
 
-    this.sessions.saveGuildSettings({ guildId, channelId, timeZone, locale });
-    await interaction.editReply({ content: formatMessage(locale, copy.setup.saved, { channelId, timeZone }), allowedMentions: noMentions });
+    const saved = this.sessions.saveGuildSettings({
+      guildId, channelId, timeZone, locale,
+      autoDeleteMinutes: interaction.options.getInteger('auto-delete-minutes') ?? undefined,
+    });
+    this.scheduleSessionPosts();
+    await interaction.editReply({
+      content: formatMessage(locale, copy.setup.saved, saved),
+      allowedMentions: noMentions,
+    });
   }
 
   private async publishSession(draft: SessionDraft, target: GuildSettings): Promise<PublishResult> {
@@ -196,7 +207,7 @@ export class Bot {
         ...sessionMessage(session, this.sessions.attendance(session.id), locale, attachArtwork),
         files: attachArtwork ? [fallbackArtworkFile] : [],
       });
-      if (this.sessions.trackSessionPost(session.id, message.id, Boolean(attachArtwork))) this.scheduleSessionClosures();
+      if (this.sessions.trackSessionPost(session.id, message.id, Boolean(attachArtwork))) this.scheduleSessionPosts();
       return { published: true, content: formatMessage(locale, copy.bot.posted, { url: message.url }) };
     } catch (error) {
       if (!(error instanceof DiscordAPIError)) throw error;
@@ -218,48 +229,55 @@ export class Bot {
     }
   }
 
-  private scheduleSessionClosures(retryDelay = 0): void {
-    if (this.closingSessions) return;
-    clearTimeout(this.closureTimer);
-    const next = this.sessions.nextSessionClosure();
+  private scheduleSessionPosts(retryDelay = 0): void {
+    if (this.processingPosts) return;
+    clearTimeout(this.postTimer);
+    const next = this.sessions.nextSessionPostAction();
     if (next === null) return;
 
     const delay = Math.min(2_147_483_647, Math.max(retryDelay, next - Date.now()));
-    this.closureTimer = setTimeout(() => {
-      void this.closeStartedSessions().catch((error: unknown) => logError('Session closure processing failed.', error));
+    this.postTimer = setTimeout(() => {
+      void this.processSessionPosts().catch((error: unknown) => logError('Session post processing failed.', error));
     }, delay).unref();
   }
 
-  private async closeStartedSessions(): Promise<void> {
-    this.closingSessions = true;
-    let retryDelay = closureRetryDelay;
+  private async processSessionPosts(): Promise<void> {
+    this.processingPosts = true;
+    let retryDelay = postRetryDelay;
     try {
-      const results = await Promise.allSettled(this.sessions.dueSessionClosures(Date.now()).map((post) =>
+      const results = await Promise.allSettled(this.sessions.dueSessionPostActions(Date.now()).map((post) =>
         this.updateSessionMessage(post.id, async () => {
           try {
             const channel = await this.client.channels.fetch(post.channelId);
             if (channel?.type === ChannelType.GuildText && channel.guildId === post.guildId) {
-              const locale = this.sessions.guildSettings(post.guildId)?.locale ?? defaultLocale;
-              const message = sessionMessage(post, this.sessions.attendance(post.id), locale, post.showFallback);
-              await channel.messages.edit(post.messageId, message);
+              if (post.action === 'delete') {
+                if (!this.sessions.isSessionPostDeletionDue(post.id, Date.now())) return;
+                await channel.messages.delete(post.messageId);
+              } else {
+                const locale = this.sessions.guildSettings(post.guildId)?.locale ?? defaultLocale;
+                const message = sessionMessage(post, this.sessions.attendance(post.id), locale, post.showFallback);
+                await channel.messages.edit(post.messageId, message);
+                this.sessions.finishSessionClosure(post.id);
+                return;
+              }
             }
           } catch (error) {
             if (!(error instanceof DiscordAPIError) ||
               (error.code !== RESTJSONErrorCodes.UnknownMessage && error.code !== RESTJSONErrorCodes.UnknownChannel)) throw error;
           }
-          this.sessions.finishSessionClosure(post.id);
+          this.sessions.forgetSessionPost(post.id);
         }),
       ));
       retryDelay = 0;
       for (const result of results) {
         if (result.status === 'rejected') {
-          logError('Session closure update failed.', result.reason);
-          retryDelay = closureRetryDelay;
+          logError('Session post update failed.', result.reason);
+          retryDelay = postRetryDelay;
         }
       }
     } finally {
-      this.closingSessions = false;
-      this.scheduleSessionClosures(retryDelay);
+      this.processingPosts = false;
+      this.scheduleSessionPosts(retryDelay);
     }
   }
 
@@ -290,10 +308,8 @@ export class Bot {
         } else {
           await interaction.message.edit({ ...message, content: null, embeds: [] });
         }
-        if (result === 'closed') {
-          this.sessions.finishSessionClosure(id);
-        } else if (this.sessions.trackSessionPost(id, interaction.message.id, showFallback)) {
-          this.scheduleSessionClosures();
+        if (this.sessions.trackSessionPost(id, interaction.message.id, showFallback, result === 'closed')) {
+          this.scheduleSessionPosts();
         }
       } catch (error) {
         logError('Session message update failed.', error);
@@ -305,7 +321,7 @@ export class Bot {
   }
 
   private async updateSessionMessage(id: number, apply: () => Promise<void>): Promise<void> {
-    // Serialize roster edits and closure edits for the same post.
+    // Serialize roster edits, closure edits, and deletion for the same post.
     const previous = this.updates.get(id) ?? Promise.resolve();
     const update = previous.catch(() => undefined).then(apply);
     this.updates.set(id, update);
